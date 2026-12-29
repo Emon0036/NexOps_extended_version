@@ -21,6 +21,12 @@ export function SuggestionView({ suggestion, label = 'AI draft: check before sen
       {!suggestion.needsHuman && suggestion.reason && (
         <p className="text-xs text-muted">{suggestion.reason}</p>
       )}
+      {Array.isArray(suggestion.sources) && suggestion.sources.length === 0 && (
+        <p className="text-xs text-warning">
+          No source cited. Add knowledge entries or products so drafts can answer from your business
+          data; the auto-pilot will not send unsourced answers.
+        </p>
+      )}
       {suggestion.sources?.length > 0 && (
         <p className="text-xs text-muted">
           Based on: {suggestion.sources.map((source) => source.label).join(', ')}

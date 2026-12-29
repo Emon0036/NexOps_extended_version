@@ -4,7 +4,7 @@ import { containsPattern } from '../../shared/sql.js';
 export async function listChannels(db, businessId) {
   const [rows] = await db.execute(
     `SELECT id, platform, external_account_id, display_name, status, last_synced_at,
-            webhook_subscribed_at, created_at
+            webhook_subscribed_at, scan_mode, last_scan_attempt_at, created_at
        FROM channels WHERE business_id=? AND status<>'disconnected' ORDER BY id`,
     [businessId],
   );
@@ -14,7 +14,8 @@ export async function listChannels(db, businessId) {
 export async function findChannel(db, businessId, channelId, { forUpdate = false } = {}) {
   const [rows] = await db.execute(
     `SELECT id, business_id, platform, external_account_id, display_name, status,
-            token_ciphertext, token_nonce, token_auth_tag, last_synced_at, webhook_subscribed_at
+            token_ciphertext, token_nonce, token_auth_tag, last_synced_at, webhook_subscribed_at,
+            scan_mode, last_scan_attempt_at
        FROM channels WHERE business_id=? AND id=?${forUpdate ? ' FOR UPDATE' : ''}`,
     [businessId, channelId],
   );
@@ -37,7 +38,8 @@ export async function upsertVerifiedPage(conn, { businessId, pageId, displayName
   if (existing) {
     await conn.execute(
       `UPDATE channels SET display_name=?, token_ciphertext=?, token_nonce=?, token_auth_tag=?,
-         status='connected', last_synced_at=NULL WHERE business_id=? AND id=?`,
+         status='connected', last_synced_at=NULL, scan_mode='auto', last_scan_attempt_at=NULL
+       WHERE business_id=? AND id=?`,
       [
         displayName,
         encrypted.ciphertext,
@@ -58,7 +60,8 @@ export async function upsertVerifiedPage(conn, { businessId, pageId, displayName
   if (disconnected[0]) {
     await conn.execute(
       `UPDATE channels SET display_name=?, token_ciphertext=?, token_nonce=?, token_auth_tag=?,
-         status='connected', last_synced_at=NULL WHERE business_id=? AND id=?`,
+         status='connected', last_synced_at=NULL, scan_mode='auto', last_scan_attempt_at=NULL
+       WHERE business_id=? AND id=?`,
       [
         displayName,
         encrypted.ciphertext,
@@ -91,10 +94,64 @@ export async function disconnectChannel(conn, businessId, channelId) {
 
 export async function touchChannelSync(conn, businessId, channelId) {
   await conn.execute(
-    `UPDATE channels SET last_synced_at=UTC_TIMESTAMP(3)
+    `UPDATE channels SET last_synced_at=UTC_TIMESTAMP(3), last_scan_attempt_at=UTC_TIMESTAMP(3)
       WHERE business_id=? AND id=? AND status='connected'`,
     [businessId, channelId],
   );
+}
+
+/**
+ * Sets auto/manual scan for one connected Page. Switching to auto clears the last attempt so
+ * the worker picks the Page up on its next poll instead of waiting out the scan interval.
+ */
+export async function updateChannelScanMode(conn, businessId, channelId, scanMode) {
+  const [result] = await conn.execute(
+    `UPDATE channels
+        SET scan_mode=?,
+            last_scan_attempt_at=CASE WHEN ?='auto' THEN NULL ELSE last_scan_attempt_at END
+      WHERE business_id=? AND id=? AND status='connected'`,
+    [scanMode, scanMode, businessId, channelId],
+  );
+  return result.affectedRows > 0;
+}
+
+/** Connected auto-scan Pages whose last attempt is at least `dueBefore`, oldest first. */
+export async function listDueAutoScanChannels(db, dueBefore, limit = 20) {
+  const [rows] = await db.execute(
+    `SELECT id, business_id, last_scan_attempt_at
+       FROM channels
+      WHERE status='connected' AND scan_mode='auto'
+        AND (last_scan_attempt_at IS NULL OR last_scan_attempt_at<=?)
+      ORDER BY last_scan_attempt_at IS NOT NULL, last_scan_attempt_at, id
+      LIMIT ?`,
+    [dueBefore, limit],
+  );
+  return rows;
+}
+
+/**
+ * Claims one auto-scan by stamping the attempt time, but only while the Page is still due.
+ * The conditional update is the cross-process guard: a second worker (or an overlapping poll)
+ * sees the fresh timestamp and its claim affects no rows.
+ */
+export async function claimAutoScanChannel(db, businessId, channelId, dueBefore) {
+  const [result] = await db.execute(
+    `UPDATE channels SET last_scan_attempt_at=UTC_TIMESTAMP(3)
+      WHERE business_id=? AND id=? AND status='connected' AND scan_mode='auto'
+        AND (last_scan_attempt_at IS NULL OR last_scan_attempt_at<=?)`,
+    [businessId, channelId, dueBefore],
+  );
+  return result.affectedRows > 0;
+}
+
+/** Local id of an already-imported Meta message, or null when this sync is the first to see it. */
+export async function findMessageIdByExternalId(conn, businessId, conversationId, externalId) {
+  const [rows] = await conn.execute(
+    `SELECT id FROM messages
+      WHERE business_id=? AND conversation_id=? AND external_message_id=?`,
+    [businessId, conversationId, externalId],
+  );
+  return rows[0] ? String(rows[0].id) : null;
 }
 
 export async function upsertContact(conn, businessId, channelId, contact) {
@@ -210,7 +267,25 @@ export async function listConversations(db, businessId, { status, search, limit 
            AND unread.direction='inbound' AND unread.read_at IS NULL) AS unread_count,
        EXISTS (SELECT 1 FROM messages unknown
          WHERE unknown.business_id=c.business_id AND unknown.conversation_id=c.id
-           AND unknown.direction='outbound' AND unknown.delivery_status='unknown') AS has_unknown_delivery,
+           AND unknown.direction='outbound' AND unknown.unknown_reviewed_at IS NULL
+           AND (unknown.delivery_status='unknown'
+             OR (unknown.delivery_status='pending'
+               AND unknown.sent_at < UTC_TIMESTAMP(3) - INTERVAL 5 MINUTE)))
+         AS has_unknown_delivery,
+       (SELECT unknown.message_text FROM messages unknown
+         WHERE unknown.business_id=c.business_id AND unknown.conversation_id=c.id
+           AND unknown.direction='outbound' AND unknown.unknown_reviewed_at IS NULL
+           AND (unknown.delivery_status='unknown'
+             OR (unknown.delivery_status='pending'
+               AND unknown.sent_at < UTC_TIMESTAMP(3) - INTERVAL 5 MINUTE))
+         ORDER BY unknown.sent_at, unknown.id LIMIT 1) AS unknown_delivery_text,
+       (SELECT unknown.sent_at FROM messages unknown
+         WHERE unknown.business_id=c.business_id AND unknown.conversation_id=c.id
+           AND unknown.direction='outbound' AND unknown.unknown_reviewed_at IS NULL
+           AND (unknown.delivery_status='unknown'
+             OR (unknown.delivery_status='pending'
+               AND unknown.sent_at < UTC_TIMESTAMP(3) - INTERVAL 5 MINUTE))
+         ORDER BY unknown.sent_at, unknown.id LIMIT 1) AS unknown_delivery_at,
        (SELECT m.message_text FROM messages m
          WHERE m.business_id=c.business_id AND m.conversation_id=c.id
          ORDER BY m.sent_at DESC,m.id DESC LIMIT 1) AS latest_text,
@@ -264,7 +339,7 @@ export async function markInboundRead(conn, businessId, conversationId) {
 
 export async function listMessages(db, businessId, conversationId, limit = 100) {
   const [rows] = await db.execute(
-    `SELECT id,external_message_id,direction,message_text,sender_name,author_kind,sent_at,delivery_status,read_at
+    `SELECT id,external_message_id,direction,message_text,sender_name,author_kind,sent_at,delivery_status,read_at,unknown_reviewed_at
       FROM messages WHERE business_id=? AND conversation_id=?
       ORDER BY sent_at DESC,id DESC LIMIT ?`,
     [businessId, conversationId, limit],
@@ -314,4 +389,65 @@ export async function updateConversationStatus(db, businessId, conversationId, s
     [status, businessId, conversationId],
   );
   return result.affectedRows > 0;
+}
+
+/**
+ * Marks every unreviewed unknown (or stale pending) outbound reply in one conversation as
+ * checked in Meta. Persisted, so the warning stays gone across reloads and devices.
+ * Idempotent: a second call affects no rows.
+ */
+export async function acknowledgeUnknownDelivery(conn, businessId, conversationId, userId) {
+  const [result] = await conn.execute(
+    `UPDATE messages
+        SET unknown_reviewed_at=UTC_TIMESTAMP(3), unknown_reviewed_by=?
+      WHERE business_id=? AND conversation_id=? AND direction='outbound'
+        AND unknown_reviewed_at IS NULL
+        AND (delivery_status='unknown'
+          OR (delivery_status='pending'
+            AND sent_at < UTC_TIMESTAMP(3) - INTERVAL 5 MINUTE))`,
+    [userId, businessId, conversationId],
+  );
+  return result.affectedRows;
+}
+
+/** How far apart a local unconfirmed reply and Meta's copy may be and still be the same send. */
+export const RECONCILE_WINDOW_MS = 10 * 60 * 1000;
+
+/**
+ * Reconciles a Page message Meta reports (sync import or webhook echo) with the local reply
+ * whose delivery was never confirmed: same conversation, same text, sent within the window,
+ * oldest first, one-to-one. The local row gains Meta's id and 'accepted' instead of a
+ * duplicate row being inserted and the unknown row warning forever. Returns the local id, or
+ * null when nothing matches (different text or time never merges).
+ */
+export async function reconcileOutboundMessage(
+  conn,
+  businessId,
+  conversationId,
+  { externalId, text, sentAt },
+) {
+  const sent = new Date(sentAt);
+  const [rows] = await conn.execute(
+    `SELECT id FROM messages
+      WHERE business_id=? AND conversation_id=? AND direction='outbound'
+        AND external_message_id IS NULL
+        AND delivery_status IN ('unknown', 'pending')
+        AND message_text=? AND sent_at BETWEEN ? AND ?
+      ORDER BY sent_at, id LIMIT 1 FOR UPDATE`,
+    [
+      businessId,
+      conversationId,
+      text,
+      new Date(sent.valueOf() - RECONCILE_WINDOW_MS),
+      new Date(sent.valueOf() + RECONCILE_WINDOW_MS),
+    ],
+  );
+  if (!rows[0]) return null;
+  await conn.execute(
+    `UPDATE messages
+        SET external_message_id=?, delivery_status='accepted', sent_at=?
+      WHERE business_id=? AND conversation_id=? AND id=?`,
+    [externalId, sent, businessId, conversationId, rows[0].id],
+  );
+  return String(rows[0].id);
 }

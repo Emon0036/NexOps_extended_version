@@ -219,7 +219,16 @@ export function mockApi({
         ];
     }
     if ((match = path.match(/^\/businesses\/([^/]+)\/channels\/([^/]+)\/sync$/))) {
-      if (method === 'POST') return [200, { conversations: 0, messages: 0 }];
+      if (method === 'POST')
+        return [200, { conversations: 0, messages: 0, newMessages: 0, autopilotTriggered: 0 }];
+    }
+    if ((match = path.match(/^\/businesses\/([^/]+)\/channels\/([^/]+)\/scan-mode$/))) {
+      if (method === 'PATCH') {
+        const channel = inbox.channels.find((item) => item.id === match[2]);
+        if (!channel) return [404, 'NOT_FOUND'];
+        channel.scanMode = body.scanMode;
+        return [200, { channel: { id: channel.id, scanMode: channel.scanMode } }];
+      }
     }
     if ((match = path.match(/^\/businesses\/([^/]+)\/channels\/([^/]+)$/))) {
       if (method === 'DELETE') {
@@ -242,6 +251,31 @@ export function mockApi({
           );
         }
         return [200, { conversations: rows }];
+      }
+    }
+    if (
+      (match = path.match(
+        /^\/businesses\/([^/]+)\/conversations\/([^/]+)\/unknown-delivery\/acknowledge$/,
+      ))
+    ) {
+      if (method === 'POST') {
+        const conversation = inbox.conversations.find((row) => row.id === match[2]);
+        if (!conversation) return [404, 'NOT_FOUND'];
+        let acknowledged = 0;
+        for (const message of inbox.messages[match[2]] ?? []) {
+          if (
+            message.direction === 'outbound' &&
+            message.deliveryStatus === 'unknown' &&
+            !message.unknownReviewedAt
+          ) {
+            message.unknownReviewedAt = new Date().toISOString();
+            acknowledged += 1;
+          }
+        }
+        conversation.hasUnknownDelivery = false;
+        conversation.unknownDeliveryText = null;
+        conversation.unknownDeliveryAt = null;
+        return [200, { acknowledged, hasUnknownDelivery: false }];
       }
     }
     if ((match = path.match(/^\/businesses\/([^/]+)\/conversations\/([^/]+)\/messages$/))) {

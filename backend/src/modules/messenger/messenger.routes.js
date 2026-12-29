@@ -6,9 +6,11 @@ import {
   channelParams,
   conversationParams,
   listQuery,
+  scanModeBody,
   sendMessageBody,
   statusBody,
 } from './messenger.schemas.js';
+import { runAutopilot } from '../ai/ai.autopilot.js';
 import * as service from './messenger.service.js';
 
 const actor = (req) => ({
@@ -32,10 +34,35 @@ function syncLimit() {
 
 /**
  * Messenger routes receive membership and capabilities from the shared route registry.
- * @param {{ db: import('mysql2/promise').Pool, config: import('../../config/env.js').AppConfig }} deps
+ * @param {{ db: import('mysql2/promise').Pool, config: import('../../config/env.js').AppConfig,
+ *   realtime?: { io: import('socket.io').Server | null }, logger?: import('pino').Logger }} deps
  */
-export function messengerRoutes({ db, config }) {
+export function messengerRoutes({ db, config, realtime, logger }) {
   const limitSync = syncLimit();
+  // A manual Sync hands genuinely new customer messages to the AI auto-pilot and refreshes
+  // other open inboxes, exactly like a webhook delivery. Fire-and-forget: the HTTP response
+  // must not wait for slow AI generation.
+  const syncCallbacks = (businessId) => ({
+    onConversationUpdated: ({ conversationId }) => {
+      realtime?.io?.to(`inbox:${businessId}`).emit('inbox:updated', { businessId, conversationId });
+    },
+    onNewInbound: ({ conversationId, messageId }) => {
+      runAutopilot({
+        db,
+        config,
+        io: realtime?.io,
+        logger,
+        businessId,
+        conversationId,
+        triggerMessageId: messageId,
+      }).catch((error) => {
+        logger?.error(
+          { code: /^[A-Z0-9_]{1,64}$/.test(error?.code ?? '') ? error.code : 'AUTOPILOT_ERROR' },
+          'AI auto-pilot run failed',
+        );
+      });
+    },
+  });
   return [
     {
       method: 'get',
@@ -55,7 +82,33 @@ export function messengerRoutes({ db, config }) {
       limits: [limitSync],
       schemas: { params: channelParams, body: emptyBody },
       async handler(req, res) {
-        res.json(await service.syncChannel(db, config, req.membership, req.valid.params.channelId));
+        res.json(
+          await service.syncChannel(
+            db,
+            config,
+            req.membership,
+            req.valid.params.channelId,
+            syncCallbacks(req.membership.businessId),
+          ),
+        );
+      },
+    },
+    {
+      method: 'patch',
+      path: '/businesses/:businessId/channels/:channelId/scan-mode',
+      access: 'business',
+      capability: 'inbox.manage',
+      schemas: { params: channelParams, body: scanModeBody },
+      async handler(req, res) {
+        res.json(
+          await service.setChannelScanMode(
+            db,
+            req.membership,
+            actor(req),
+            req.valid.params.channelId,
+            req.valid.body.scanMode,
+          ),
+        );
       },
     },
     {
@@ -114,6 +167,23 @@ export function messengerRoutes({ db, config }) {
               req.valid.body,
             ),
           );
+      },
+    },
+    {
+      method: 'post',
+      path: '/businesses/:businessId/conversations/:conversationId/unknown-delivery/acknowledge',
+      access: 'business',
+      capability: 'inbox.manage',
+      schemas: { params: conversationParams, body: emptyBody },
+      async handler(req, res) {
+        res.json(
+          await service.acknowledgeUnknownDelivery(
+            db,
+            req.membership,
+            actor(req),
+            req.valid.params.conversationId,
+          ),
+        );
       },
     },
     {

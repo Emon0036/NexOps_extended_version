@@ -358,6 +358,8 @@ describe('route registration policy', () => {
         'GET /businesses/:businessId/conversations business inbox.read',
         'GET /businesses/:businessId/conversations/:conversationId/messages business inbox.read',
         'POST /businesses/:businessId/conversations/:conversationId/messages business inbox.reply',
+        'POST /businesses/:businessId/conversations/:conversationId/unknown-delivery/acknowledge business inbox.manage',
+        'PATCH /businesses/:businessId/channels/:channelId/scan-mode business inbox.manage',
         'PATCH /businesses/:businessId/conversations/:conversationId/status business inbox.manage',
         'GET /businesses/:businessId/ai/settings business ai.suggest',
         'PATCH /businesses/:businessId/ai/settings business ai.configure',

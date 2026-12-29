@@ -15,3 +15,6 @@ export const sendMessageBody = z.strictObject({
 export const statusBody = z.strictObject({
   status: z.enum(['open', 'pending', 'resolved']),
 });
+export const scanModeBody = z.strictObject({
+  scanMode: z.enum(['auto', 'manual']),
+});

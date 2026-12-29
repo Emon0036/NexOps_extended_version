@@ -1,8 +1,10 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { mockApi } from '../../test/mockApi.js';
 import { renderRoute } from '../../test/renderRoute.jsx';
+import { AiSuggestionPanel } from './AiSuggestionPanel.jsx';
+import { useAiDrafts } from './useAiDrafts.js';
 
 const SUGGEST = '/businesses/101/conversations/conversation-1/ai-suggestion';
 const SEND = '/businesses/101/conversations/conversation-1/messages';
@@ -146,6 +148,50 @@ describe('Inbox AI suggestions', () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Suggest a reply' })).not.toBeInTheDocument();
   });
+
+  it('still drafts while an unknown-delivery reply awaits review; only Use/Send stay locked', async () => {
+    const user = userEvent.setup();
+    mockApi({
+      messenger: {
+        ...inbox,
+        conversations: [{ ...inbox.conversations[0], hasUnknownDelivery: true }],
+      },
+      ai: {
+        available: true,
+        enabled: true,
+        suggestion: {
+          reply: 'Cotton Panjabi er dam 1250 taka.',
+          needsHuman: false,
+          reason: 'Price from the product list.',
+          sources: [{ type: 'product', id: '7', label: 'Cotton Panjabi' }],
+          generatedAt: '2026-12-01T10:00:00.000Z',
+        },
+      },
+    });
+    await openConversation();
+    expect(
+      await screen.findByText(/A previous reply has unknown delivery status/),
+    ).toBeInTheDocument();
+    // Drafting sends nothing, so it stays available; the reply box and Send stay locked.
+    const suggest = await screen.findByRole('button', { name: 'Suggest a reply' });
+    expect(suggest).toBeEnabled();
+    expect(screen.getByRole('textbox', { name: 'Reply to Test Customer' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+
+    await user.click(suggest);
+    expect(await screen.findByText('Cotton Panjabi er dam 1250 taka.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Use in reply' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Regenerate' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Copy' })).toBeEnabled();
+
+    await user.click(screen.getByRole('button', { name: 'I checked in Meta' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Use in reply' })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: 'Use in reply' }));
+    expect(screen.getByRole('textbox', { name: 'Reply to Test Customer' })).toHaveValue(
+      'Cotton Panjabi er dam 1250 taka.',
+    );
+    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
+  });
 });
 
 describe('AI auto-pilot', () => {
@@ -160,7 +206,12 @@ describe('AI auto-pilot', () => {
     await user.click(screen.getByRole('switch', { name: 'Suggest replies' }));
     expect(autopilot).toBeEnabled();
     await user.click(autopilot);
-    expect(screen.getByRole('note')).toHaveTextContent('At most one reply per customer message');
+    expect(screen.getByText(/At most one reply per customer message/)).toBeInTheDocument();
+    // Empty knowledge is called out: no source to cite means hand-overs, not auto-replies.
+    expect(await screen.findByText('No knowledge entries yet')).toBeInTheDocument();
+    expect(
+      screen.getByText(/auto-pilot will hand over to your team instead of sending/),
+    ).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(calls(api, 'PATCH', '/businesses/101/ai/settings')).toHaveLength(1));
     expect(calls(api, 'PATCH', '/businesses/101/ai/settings')[0].body).toMatchObject({
@@ -210,6 +261,9 @@ describe('AI auto-pilot', () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(/AI auto-pilot is on: confident answers are sent automatically\./),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/AI auto-pilot handed this to a person: the AI was not confident/),
     ).toBeInTheDocument();
   });
 });
@@ -326,5 +380,80 @@ describe('AI Assistant page', () => {
       'aria-disabled',
       'true',
     );
+  });
+});
+
+describe('AI suggestion panel states', () => {
+  function Panel({ latestMessageId }) {
+    const drafts = useAiDrafts();
+    return (
+      <AiSuggestionPanel
+        businessId="101"
+        conversationId="conversation-1"
+        disabled={false}
+        drafts={drafts}
+        latestMessageId={latestMessageId}
+        onUse={() => {}}
+      />
+    );
+  }
+
+  it('shows a settings error with Retry instead of disappearing', async () => {
+    const user = userEvent.setup();
+    let attempts = 0;
+    mockApi({
+      ai: { available: true, enabled: true },
+      routes: {
+        'GET /businesses/101/ai/settings': () => {
+          attempts += 1;
+          if (attempts === 1) return [500, 'INTERNAL_ERROR'];
+          return [
+            200,
+            {
+              settings: {
+                enabled: true,
+                autopilot: false,
+                tone: 'friendly',
+                replyLanguage: 'match',
+                disclosureAccepted: true,
+              },
+              provider: { available: true, name: 'Groq', model: 'test-model' },
+            },
+          ];
+        },
+      },
+    });
+    render(<Panel latestMessageId="message-1" />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'AI reply suggestions couldn’t be loaded.',
+    );
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('button', { name: 'Suggest a reply' })).toBeEnabled();
+  });
+
+  it('marks a draft stale when a newer customer message arrives', async () => {
+    const user = userEvent.setup();
+    mockApi({
+      ai: {
+        available: true,
+        enabled: true,
+        suggestion: {
+          reply: 'Dam 1250 taka.',
+          needsHuman: false,
+          reason: 'Price list.',
+          sources: [{ type: 'product', id: '7', label: 'Panjabi' }],
+          generatedAt: '2026-12-01T10:00:00.000Z',
+        },
+      },
+    });
+    const { rerender } = render(<Panel latestMessageId="message-1" />);
+    await user.click(await screen.findByRole('button', { name: 'Suggest a reply' }));
+    expect(await screen.findByText('Dam 1250 taka.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Use in reply' })).toBeEnabled();
+
+    rerender(<Panel latestMessageId="message-2" />);
+    expect(await screen.findByText(/A newer message arrived/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Use in reply' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Regenerate' })).toBeEnabled();
   });
 });

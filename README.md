@@ -2,7 +2,7 @@
 
 Multi-tenant business management SaaS, built as a modular monolith: a React/Vite frontend and a Node.js/Express API in one npm-workspaces repository.
 
-> **Features:** accounts and secure sessions, multiple businesses with team roles, products, inventory with stock alerts, customers, orders, finance and analytics, a Facebook Messenger unified inbox with live updates, and AI reply suggestions, auto-pilot and an inventory assistant.
+> **Features:** accounts and secure sessions, multiple businesses with team roles, products, inventory with stock alerts, customers, orders, finance and analytics, a Facebook Messenger unified inbox with live updates and automatic scanning (or manual sync), and AI reply suggestions, auto-pilot and an inventory assistant.
 
 ## Requirements
 

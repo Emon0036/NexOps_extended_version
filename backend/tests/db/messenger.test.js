@@ -330,8 +330,20 @@ describe('Messenger inbox API against MySQL', () => {
     });
     vi.stubGlobal('fetch', fetchImpl);
     const path = api(`/businesses/${businesses.owner}/channels/${channel.id}/sync`);
-    expect((await owner.post(path)).body).toEqual({ conversations: 1, messages: 2 });
-    expect((await owner.post(path)).body).toEqual({ conversations: 1, messages: 2 });
+    // The Page reply is the newest message, so nothing is handed to the auto-pilot; the
+    // second sync imports nothing new.
+    expect((await owner.post(path)).body).toEqual({
+      conversations: 1,
+      messages: 2,
+      newMessages: 2,
+      autopilotTriggered: 0,
+    });
+    expect((await owner.post(path)).body).toEqual({
+      conversations: 1,
+      messages: 2,
+      newMessages: 0,
+      autopilotTriggered: 0,
+    });
     const [conversations] = await pool.execute(
       'SELECT id FROM conversations WHERE business_id=? AND external_conversation_id=?',
       [businesses.owner, 'remote-conversation-1'],
@@ -352,5 +364,163 @@ describe('Messenger inbox API against MySQL', () => {
     expect(rejected.body.error.code).toBe('META_AUTH_FAILED');
     const [rows] = await pool.execute('SELECT status FROM channels WHERE id=?', [channel.id]);
     expect(rows[0].status).toBe('invalid');
+  });
+
+  it('defaults Pages to auto scan and lets managers switch to manual and back', async () => {
+    const channel = await seedChannel();
+    const owner = await signIn('messengerOwner');
+    const agent = await signIn('messengerAgent');
+    const listed = await owner.get(api(`/businesses/${businesses.owner}/channels`));
+    const mine = listed.body.channels.find((item) => item.id === channel.id);
+    expect(mine.scanMode).toBe('auto');
+
+    const path = api(`/businesses/${businesses.owner}/channels/${channel.id}/scan-mode`);
+    // Agents can reply but cannot change how the Page is scanned.
+    expect((await agent.patch(path, { scanMode: 'manual' })).status).toBe(403);
+    const manual = await owner.patch(path, { scanMode: 'manual' });
+    expect(manual.status).toBe(200);
+    expect(manual.body).toEqual({ channel: { id: channel.id, scanMode: 'manual' } });
+    // Stamp an attempt, then switch back: auto must be due immediately.
+    await pool.execute('UPDATE channels SET last_scan_attempt_at=UTC_TIMESTAMP(3) WHERE id=?', [
+      channel.id,
+    ]);
+    expect((await owner.patch(path, { scanMode: 'auto' })).status).toBe(200);
+    const [rows] = await pool.execute(
+      'SELECT scan_mode, last_scan_attempt_at FROM channels WHERE id=?',
+      [channel.id],
+    );
+    expect(rows[0].scan_mode).toBe('auto');
+    expect(rows[0].last_scan_attempt_at).toBeNull();
+    // Another business cannot see or change this Page.
+    const outside = await signIn('messengerOutside');
+    expect(
+      (
+        await outside.patch(
+          api(`/businesses/${businesses.outside}/channels/${channel.id}/scan-mode`),
+          { scanMode: 'manual' },
+        )
+      ).status,
+    ).toBe(404);
+    expect((await owner.patch(path, { scanMode: 'sometimes' })).status).toBe(400);
+  });
+
+  it('persists unknown-delivery review and reconciles the copy Meta actually sent', async () => {
+    const channel = await seedChannel();
+    const conversationId = await seedConversation(channel);
+    const owner = await signIn('messengerOwner');
+    const agent = await signIn('messengerAgent');
+    const insertUnknown = (text) =>
+      pool.execute(
+        `INSERT INTO messages
+           (business_id,conversation_id,direction,message_text,sender_name,sent_at,delivery_status)
+         VALUES (?,?,'outbound',?,'Owner',UTC_TIMESTAMP(3),'unknown')`,
+        [businesses.owner, conversationId, text],
+      );
+    await insertUnknown('Check me in Meta');
+
+    const listed = await owner.get(api(`/businesses/${businesses.owner}/conversations`));
+    const row = listed.body.conversations.find((item) => item.id === conversationId);
+    expect(row.hasUnknownDelivery).toBe(true);
+    expect(row.unknownDeliveryText).toBe('Check me in Meta');
+    expect(row.unknownDeliveryAt).toBeTruthy();
+
+    const ackPath = api(
+      `/businesses/${businesses.owner}/conversations/${conversationId}/unknown-delivery/acknowledge`,
+    );
+    expect((await agent.post(ackPath)).status).toBe(403);
+    const outside = await signIn('messengerOutside');
+    expect(
+      (
+        await outside.post(
+          api(
+            `/businesses/${businesses.outside}/conversations/${conversationId}/unknown-delivery/acknowledge`,
+          ),
+        )
+      ).status,
+    ).toBe(404);
+    expect((await owner.post(ackPath)).body).toEqual({
+      acknowledged: 1,
+      hasUnknownDelivery: false,
+    });
+    // Idempotent, and the warning stays gone.
+    expect((await owner.post(ackPath)).body).toEqual({
+      acknowledged: 0,
+      hasUnknownDelivery: false,
+    });
+    const after = await owner.get(api(`/businesses/${businesses.owner}/conversations`));
+    expect(
+      after.body.conversations.find((item) => item.id === conversationId).hasUnknownDelivery,
+    ).toBe(false);
+
+    // A later unconfirmed reply warns again, then sync reconciles Meta's actual copy into it
+    // instead of inserting a duplicate. It lives in the conversation sync will import into.
+    const [contact] = await pool.execute(
+      `INSERT INTO channel_contacts (business_id,channel_id,external_user_id,display_name)
+       VALUES (?,?, 'person-reconcile', 'Remote Customer')`,
+      [businesses.owner, channel.id],
+    );
+    const [reconcileConversation] = await pool.execute(
+      `INSERT INTO conversations (business_id,channel_id,contact_id,external_conversation_id)
+       VALUES (?,?,?,'remote-conversation-reconcile')`,
+      [businesses.owner, channel.id, contact.insertId],
+    );
+    await pool.execute(
+      `INSERT INTO messages
+         (business_id,conversation_id,direction,message_text,sender_name,sent_at,delivery_status)
+       VALUES (?,?,'outbound','Sync reconcile me','Owner',UTC_TIMESTAMP(3),'unknown')`,
+      [businesses.owner, reconcileConversation.insertId],
+    );
+    const updatedAt = new Date().toISOString();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url) => {
+        if (String(url).includes('/conversations?')) {
+          return json({
+            data: [
+              {
+                id: 'remote-conversation-reconcile',
+                updated_time: updatedAt,
+                participants: {
+                  data: [
+                    { id: channel.pageId, name: 'Test Page' },
+                    { id: 'person-reconcile', name: 'Remote Customer' },
+                  ],
+                },
+              },
+            ],
+          });
+        }
+        return json({
+          data: [
+            {
+              id: 'meta-reconciled-1',
+              message: 'Sync reconcile me',
+              from: { id: channel.pageId, name: 'Test Page' },
+              created_time: updatedAt,
+            },
+            {
+              id: 'meta-different-1',
+              message: 'A different Page reply',
+              from: { id: channel.pageId, name: 'Test Page' },
+              created_time: updatedAt,
+            },
+          ],
+        });
+      }),
+    );
+    const synced = await owner.post(
+      api(`/businesses/${businesses.owner}/channels/${channel.id}/sync`),
+    );
+    expect(synced.body.newMessages).toBe(1); // only the different reply is new
+    const [rows] = await pool.execute(
+      `SELECT external_message_id, delivery_status FROM messages
+        WHERE business_id=? AND message_text='Sync reconcile me'`,
+      [businesses.owner],
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      external_message_id: 'meta-reconciled-1',
+      delivery_status: 'accepted',
+    });
   });
 });
