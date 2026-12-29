@@ -412,8 +412,34 @@ describe('Messenger inbox API against MySQL', () => {
     expect(onNewInbound).toHaveBeenCalledWith(
       expect.objectContaining({ messageId: String(row.id) }),
     );
-    // Seen before: the next scan must not answer it again.
+    // Seen before: the next scan must not answer it again, nor rewrite unchanged history.
+    let writes = 0;
+    const getConnection = pool.getConnection.bind(pool);
+    const spy = vi.spyOn(pool, 'getConnection').mockImplementation(async () => {
+      const conn = await getConnection();
+      return new Proxy(conn, {
+        get(target, key) {
+          const value = target[key];
+          if (typeof value !== 'function') return value;
+          return (...args) => {
+            if (key === 'execute' && /INSERT INTO messages/.test(args[0])) writes += 1;
+            return value.apply(target, args);
+          };
+        },
+      });
+    });
+    expect(await sync()).toMatchObject({ messages: 2, newMessages: 0, autopilotTriggered: 0 });
+    expect(writes).toBe(0);
+    // An edited copy is still picked up.
+    inbound.text = 'Is this in stock today?';
     expect(await sync()).toMatchObject({ newMessages: 0, autopilotTriggered: 0 });
+    const [texts] = await pool.execute(
+      'SELECT message_text FROM messages WHERE external_message_id IN (?,?) ORDER BY sent_at',
+      [older.id, inbound.id],
+    );
+    expect(texts.map((message) => message.message_text)).toEqual(['Hello', inbound.text]);
+    expect(writes).toBe(1);
+    spy.mockRestore();
   });
 
   it('defaults Pages to auto scan and lets managers switch to manual and back', async () => {

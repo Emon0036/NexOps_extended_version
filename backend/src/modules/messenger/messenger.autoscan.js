@@ -5,7 +5,7 @@ import { syncChannel } from './messenger.service.js';
 /** A Page in auto scan mode is checked against Meta at most this often. */
 export const AUTO_SCAN_INTERVAL_MS = 60_000;
 /** The same while someone has that business's inbox open, so arrivals show up quickly. */
-export const WATCHED_SCAN_INTERVAL_MS = 15_000;
+export const WATCHED_SCAN_INTERVAL_MS = 10_000;
 const INBOX_ROOM = /^inbox:(\d+)$/;
 const CLAIM_LIMIT = 20;
 
@@ -109,7 +109,7 @@ export async function runAutoScanBatch({
  * Polls for due auto-scan Pages without overlapping passes.
  * @returns {{ stop: () => void, drain: () => Promise<object> }}
  */
-export function startMessengerAutoScan({ db, io, logger, config, pollIntervalMs = 5_000 }) {
+export function startMessengerAutoScan({ db, io, logger, config, pollIntervalMs = 2_000 }) {
   let active = false;
   let stopped = false;
   let timer;

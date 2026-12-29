@@ -101,7 +101,7 @@ describe('Inbox live updates', () => {
     const auto = await screen.findByRole('button', { name: 'Auto scan' });
     const manual = screen.getByRole('button', { name: 'Manual scan' });
     expect(auto).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByText(/Auto scan on · checks Messenger every 15 seconds/)).toBeVisible();
+    expect(screen.getByText(/Auto scan on · checks Messenger every 10 seconds/)).toBeVisible();
     expect(screen.getByRole('button', { name: 'Sync now' })).toBeEnabled();
 
     await user.click(manual);

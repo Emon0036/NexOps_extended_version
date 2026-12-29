@@ -53,6 +53,16 @@ export function isAutopilotTriggerEligible({ sentAt, previousSyncedAt, now = Dat
   return sent > previous - SYNC_GRACE_MS;
 }
 
+/** Whether Meta's copy would change the stored row; unchanged history is not rewritten. */
+function importedCopyDiffers(row, remote, sentAt) {
+  return (
+    row.message_text !== remote.text ||
+    row.sender_name !== remote.senderName ||
+    new Date(row.sent_at).valueOf() !== sentAt.valueOf() ||
+    !['received', 'accepted', 'delivered', 'read'].includes(row.delivery_status)
+  );
+}
+
 function messageShape(row) {
   return {
     id: String(row.id),
@@ -219,20 +229,21 @@ export async function syncChannel(db, config, membership, channelId, options = {
       const newInbound = [];
       let conversationNewMessages = 0;
       let conversationChanged = false;
+      const imported = await repo.findImportedMessages(
+        conn,
+        membership.businessId,
+        conversationId,
+        remoteMessages.map((remote) => remote.id),
+      );
       for (const remote of remoteMessages) {
         const date = new Date(remote.sentAt);
         if (Number.isNaN(date.valueOf())) continue;
         const direction = remote.senderId === channel.external_account_id ? 'outbound' : 'inbound';
-        const existingId = await repo.findMessageIdByExternalId(
-          conn,
-          membership.businessId,
-          conversationId,
-          remote.id,
-        );
+        const existing = imported.get(remote.id);
         // A Page message Meta reports may be the copy of a local reply whose delivery was
         // never confirmed: reconcile that row instead of duplicating it and warning forever.
         const reconciledId =
-          !existingId && direction === 'outbound'
+          !existing && direction === 'outbound'
             ? await repo.reconcileOutboundMessage(conn, membership.businessId, conversationId, {
                 externalId: remote.id,
                 text: remote.text,
@@ -241,7 +252,7 @@ export async function syncChannel(db, config, membership, channelId, options = {
             : null;
         if (reconciledId) {
           conversationChanged = true;
-        } else {
+        } else if (!existing || importedCopyDiffers(existing, remote, date)) {
           await repo.upsertMessage(conn, membership.businessId, conversationId, {
             ...remote,
             sentAt: date,
@@ -257,7 +268,7 @@ export async function syncChannel(db, config, membership, channelId, options = {
           newestDirection = 'outbound';
         }
         importedMessages += 1;
-        if (!existingId && !reconciledId) {
+        if (!existing && !reconciledId) {
           newMessages += 1;
           conversationNewMessages += 1;
           if (direction === 'inbound') {

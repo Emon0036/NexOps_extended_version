@@ -159,6 +159,19 @@ export async function findMessageIdByExternalId(conn, businessId, conversationId
   return rows[0] ? String(rows[0].id) : null;
 }
 
+/** Already-imported Meta messages of one conversation by their Meta id, read in one query. */
+export async function findImportedMessages(conn, businessId, conversationId, externalIds) {
+  if (externalIds.length === 0) return new Map();
+  const [rows] = await conn.execute(
+    `SELECT id, external_message_id, message_text, sender_name, sent_at, delivery_status
+       FROM messages
+      WHERE business_id=? AND conversation_id=?
+        AND external_message_id IN (${externalIds.map(() => '?').join(',')})`,
+    [businessId, conversationId, ...externalIds],
+  );
+  return new Map(rows.map((row) => [row.external_message_id, row]));
+}
+
 export async function upsertContact(conn, businessId, channelId, contact) {
   await conn.execute(
     `INSERT INTO channel_contacts (business_id,channel_id,external_user_id,display_name)

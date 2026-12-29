@@ -509,7 +509,7 @@ function MessengerInbox() {
                 </>
               )}
               {scanMode === 'auto'
-                ? 'Auto scan on · checks Messenger every 15 seconds'
+                ? 'Auto scan on · checks Messenger every 10 seconds'
                 : scanMode === 'manual'
                   ? 'Manual sync'
                   : 'Mixed scan modes'}
@@ -680,7 +680,7 @@ function MessengerInbox() {
                     body={
                       scanMode === 'manual'
                         ? 'Run a manual sync to fetch conversations from the connected Page.'
-                        : 'Auto scan checks Messenger every 15 seconds; new conversations will appear here. You can also press Sync now.'
+                        : 'Auto scan checks Messenger every 10 seconds; new conversations will appear here. You can also press Sync now.'
                     }
                     headingLevel="h2"
                   />
