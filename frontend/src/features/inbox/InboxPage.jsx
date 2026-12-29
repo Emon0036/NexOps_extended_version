@@ -288,9 +288,9 @@ function MessengerInbox() {
     };
   }, [liveDown, reloadConversations, reloadMessages]);
 
-  // In auto scan mode the server imports new Messenger messages about once a minute. Live
-  // updates normally announce them; this slower reload covers a dropped socket so arrivals
-  // still appear without pressing Sync now.
+  // In auto scan mode the server imports new Messenger messages every few seconds while an inbox
+  // is open. Live updates normally announce them; this slower reload covers a dropped socket, so
+  // arrivals still appear without pressing Sync now.
   const autoScanOn = scanModes.includes('auto');
   useEffect(() => {
     if (!autoScanOn) return undefined;
@@ -509,7 +509,7 @@ function MessengerInbox() {
                 </>
               )}
               {scanMode === 'auto'
-                ? 'Auto scan on · checks Messenger every minute'
+                ? 'Auto scan on · checks Messenger every 15 seconds'
                 : scanMode === 'manual'
                   ? 'Manual sync'
                   : 'Mixed scan modes'}
@@ -680,7 +680,7 @@ function MessengerInbox() {
                     body={
                       scanMode === 'manual'
                         ? 'Run a manual sync to fetch conversations from the connected Page.'
-                        : 'Auto scan checks Messenger every minute; new conversations will appear here. You can also press Sync now.'
+                        : 'Auto scan checks Messenger every 15 seconds; new conversations will appear here. You can also press Sync now.'
                     }
                     headingLevel="h2"
                   />

@@ -115,16 +115,21 @@ export async function updateChannelScanMode(conn, businessId, channelId, scanMod
   return result.affectedRows > 0;
 }
 
-/** Connected auto-scan Pages whose last attempt is at least `dueBefore`, oldest first. */
-export async function listDueAutoScanChannels(db, dueBefore, limit = 20) {
+/**
+ * Connected auto-scan Pages whose last attempt is at least `dueBefore`, oldest first; with
+ * `businessIds`, only Pages of those businesses.
+ */
+export async function listDueAutoScanChannels(db, dueBefore, limit = 20, businessIds = null) {
+  if (businessIds?.length === 0) return [];
+  const scope = businessIds ? `AND business_id IN (${businessIds.map(() => '?').join(',')})` : '';
   const [rows] = await db.execute(
     `SELECT id, business_id, last_scan_attempt_at
        FROM channels
       WHERE status='connected' AND scan_mode='auto'
-        AND (last_scan_attempt_at IS NULL OR last_scan_attempt_at<=?)
+        AND (last_scan_attempt_at IS NULL OR last_scan_attempt_at<=?) ${scope}
       ORDER BY last_scan_attempt_at IS NOT NULL, last_scan_attempt_at, id
       LIMIT ?`,
-    [dueBefore, limit],
+    [dueBefore, ...(businessIds ?? []), limit],
   );
   return rows;
 }

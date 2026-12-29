@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { encryptPageToken } from '../../src/modules/messenger/messenger.crypto.js';
+import { syncChannel } from '../../src/modules/messenger/messenger.service.js';
 import { STRONG_PASSWORD, browser, buildDbApp } from './authClient.js';
 import {
   createTestPool,
@@ -365,6 +366,54 @@ describe('Messenger inbox API against MySQL', () => {
     expect(rejected.body.error.code).toBe('META_AUTH_FAILED');
     const [rows] = await pool.execute('SELECT status FROM channels WHERE id=?', [channel.id]);
     expect(rows[0].status).toBe('invalid');
+  });
+
+  it('starts the auto-pilot when Meta stamps the conversation with its newest message time', async () => {
+    const channel = await seedChannel();
+    // Real Meta data: updated_time equals the newest message's created_time, to the second.
+    const sentAt = new Date(Math.floor(Date.now() / 1000) * 1000);
+    const metaClient = (messages) => ({
+      listConversations: async () => [
+        {
+          id: `remote-stamp-${channel.id}`,
+          updatedAt: sentAt.toISOString(),
+          participants: [
+            { id: channel.pageId, name: 'Test Page' },
+            { id: 'person-stamp', name: 'Customer' },
+          ],
+        },
+      ],
+      listMessages: async () => messages,
+    });
+    const inbound = {
+      id: `stamp-in-${channel.id}`,
+      text: 'Is this in stock?',
+      senderId: 'person-stamp',
+      senderName: 'Customer',
+      sentAt: sentAt.toISOString(),
+    };
+    const older = {
+      ...inbound,
+      id: `stamp-old-${channel.id}`,
+      text: 'Hello',
+      sentAt: new Date(sentAt.valueOf() - 5000).toISOString(),
+    };
+    const config = { messenger: { tokenEncryptionKey: KEY, graphApiVersion: 'v27.0' } };
+    const onNewInbound = vi.fn();
+    const sync = () =>
+      syncChannel(pool, config, { businessId: businesses.owner }, channel.id, {
+        metaClient: metaClient([inbound, older]), // Meta lists the newest message first.
+        onNewInbound,
+      });
+    expect(await sync()).toMatchObject({ newMessages: 2, autopilotTriggered: 1 });
+    const [[row]] = await pool.execute('SELECT id FROM messages WHERE external_message_id=?', [
+      inbound.id,
+    ]);
+    expect(onNewInbound).toHaveBeenCalledWith(
+      expect.objectContaining({ messageId: String(row.id) }),
+    );
+    // Seen before: the next scan must not answer it again.
+    expect(await sync()).toMatchObject({ newMessages: 0, autopilotTriggered: 0 });
   });
 
   it('defaults Pages to auto scan and lets managers switch to manual and back', async () => {

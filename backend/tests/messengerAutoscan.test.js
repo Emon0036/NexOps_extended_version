@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { runAutoScanBatch } from '../src/modules/messenger/messenger.autoscan.js';
+import {
+  runAutoScanBatch,
+  WATCHED_SCAN_INTERVAL_MS,
+} from '../src/modules/messenger/messenger.autoscan.js';
 import {
   isAutopilotTriggerEligible,
   shouldFetchConversation,
@@ -118,5 +121,39 @@ describe('auto-scan worker batch', () => {
       expect.objectContaining({ businessId: '101', conversationId: '55', triggerMessageId: '99' }),
     );
     expect(emitted).toEqual([['inbox:updated', { businessId: '101', conversationId: '55' }]]);
+  });
+
+  it('scans Pages of open inboxes on the shorter interval, others on the normal one', async () => {
+    const lists = [];
+    const claims = [];
+    const db = {
+      execute: vi.fn(async (sql, params) => {
+        if (sql.startsWith('SELECT')) {
+          lists.push({ scoped: sql.includes('business_id IN'), params });
+          return [sql.includes('business_id IN') ? [{ id: 21, business_id: 201 }] : []];
+        }
+        claims.push(params);
+        return [{ affectedRows: 1 }];
+      }),
+    };
+    const rooms = new Map([
+      ['inbox:201', new Set(['socket-a'])],
+      ['socket-a', new Set(['socket-a'])],
+    ]);
+    const syncChannelImpl = vi.fn(async () => ({ newMessages: 0, autopilotTriggered: 0 }));
+    const result = await runAutoScanBatch({
+      db,
+      config: {},
+      io: { sockets: { adapter: { rooms } } },
+      now: new Date(NOW),
+      syncChannelImpl,
+    });
+    const watchedCutoff = new Date(NOW - WATCHED_SCAN_INTERVAL_MS);
+    expect(result.scanned).toBe(1);
+    expect(lists).toEqual([
+      { scoped: true, params: [watchedCutoff, '201', 20] },
+      { scoped: false, params: [minutesAgo(1), 20] },
+    ]);
+    expect(claims).toEqual([['201', '21', watchedCutoff]]);
   });
 });

@@ -212,7 +212,9 @@ export async function syncChannel(db, config, membership, channelId, options = {
         { ...item, updatedAt },
       );
       let newest = updatedAt;
-      let newestTime = toTime(updatedAt);
+      // From the messages only: Meta's updated_time equals the newest message's own time, so
+      // starting from it would make that message look already seen and never start the auto-pilot.
+      let newestTime = null;
       let newestDirection = null;
       const newInbound = [];
       let conversationNewMessages = 0;

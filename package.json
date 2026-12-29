@@ -28,6 +28,7 @@
     "cloud:copy": "node backend/scripts/cloud.js copy",
     "cloud:backup": "node backend/scripts/cloud.js backup",
     "cloud:restore": "node backend/scripts/cloud.js restore",
+    "cloud:add-user": "node backend/scripts/createUser.js",
     "deploy:check": "node scripts/deployCheck.mjs"
   },
   "devDependencies": {
