@@ -5,6 +5,11 @@ export const getChannels = (businessId, signal) =>
   apiRequest(`${root(businessId)}/channels`, { signal });
 export const syncChannel = (businessId, channelId) =>
   apiRequest(`${root(businessId)}/channels/${channelId}/sync`, { method: 'POST', body: {} });
+export const setChannelScanMode = (businessId, channelId, scanMode) =>
+  apiRequest(`${root(businessId)}/channels/${channelId}/scan-mode`, {
+    method: 'PATCH',
+    body: { scanMode },
+  });
 export const disconnectChannel = (businessId, channelId) =>
   apiRequest(`${root(businessId)}/channels/${channelId}`, { method: 'DELETE' });
 export const getConversations = (businessId, { status = 'all', search = '' } = {}, signal) => {
@@ -17,6 +22,11 @@ export const sendMessage = (businessId, conversationId, body) =>
   apiRequest(`${root(businessId)}/conversations/${conversationId}/messages`, {
     method: 'POST',
     body,
+  });
+export const acknowledgeUnknownDelivery = (businessId, conversationId) =>
+  apiRequest(`${root(businessId)}/conversations/${conversationId}/unknown-delivery/acknowledge`, {
+    method: 'POST',
+    body: {},
   });
 export const setConversationStatus = (businessId, conversationId, status) =>
   apiRequest(`${root(businessId)}/conversations/${conversationId}/status`, {

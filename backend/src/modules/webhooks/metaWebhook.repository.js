@@ -1,4 +1,8 @@
 import { withTransaction } from '../../db/pool.js';
+import {
+  findMessageIdByExternalId,
+  reconcileOutboundMessage,
+} from '../messenger/messenger.repository.js';
 
 /** A contact's name is requested from Meta at most once per this many days. */
 export const PROFILE_RECHECK_DAYS = 7;
@@ -128,8 +132,25 @@ export async function processWebhookEvent(db, eventId) {
       event.occurred_at,
     );
     const direction = event.is_echo ? 'outbound' : 'inbound';
-    await conn.execute(
-      `INSERT INTO messages
+    // An echo may be Meta's copy of a local reply whose delivery was never confirmed:
+    // reconcile that row instead of duplicating it and warning forever.
+    const existingId = await findMessageIdByExternalId(
+      conn,
+      event.business_id,
+      conversationId,
+      event.provider_message_id,
+    );
+    const reconciledId =
+      !existingId && direction === 'outbound'
+        ? await reconcileOutboundMessage(conn, event.business_id, conversationId, {
+            externalId: event.provider_message_id,
+            text: event.message_text,
+            sentAt: event.occurred_at,
+          })
+        : null;
+    if (!reconciledId) {
+      await conn.execute(
+        `INSERT INTO messages
          (business_id, conversation_id, external_message_id, direction, message_text,
           sender_name, sent_at, delivery_status)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -137,17 +158,18 @@ export async function processWebhookEvent(db, eventId) {
          sender_name=COALESCE(sender_name, VALUES(sender_name)), sent_at=VALUES(sent_at),
          delivery_status=IF(delivery_status IN ('delivered', 'read'), delivery_status,
            VALUES(delivery_status))`,
-      [
-        event.business_id,
-        conversationId,
-        event.provider_message_id,
-        direction,
-        event.message_text,
-        event.is_echo ? 'Facebook Page' : 'Messenger user',
-        event.occurred_at,
-        event.is_echo ? 'accepted' : 'received',
-      ],
-    );
+        [
+          event.business_id,
+          conversationId,
+          event.provider_message_id,
+          direction,
+          event.message_text,
+          event.is_echo ? 'Facebook Page' : 'Messenger user',
+          event.occurred_at,
+          event.is_echo ? 'accepted' : 'received',
+        ],
+      );
+    }
     const [messageRows] = await conn.execute(
       `SELECT id FROM messages
         WHERE business_id=? AND conversation_id=? AND external_message_id=?`,

@@ -21,11 +21,13 @@ import { SearchInput } from '../../shared/ui/form.jsx';
 import { MessengerMark } from '../../shared/ui/brand.jsx';
 import { Tabs } from '../../shared/ui/Tabs.jsx';
 import {
+  acknowledgeUnknownDelivery,
   disconnectChannel,
   getChannels,
   getConversations,
   getMessages,
   sendMessage,
+  setChannelScanMode,
   setConversationStatus,
   syncChannel,
 } from './messengerApi.js';
@@ -43,6 +45,21 @@ const FILTERS = [
   { value: 'pending', label: 'Pending' },
   { value: 'resolved', label: 'Resolved' },
 ];
+
+/** Why the AI auto-pilot left a conversation for a person, in plain words. */
+const HANDOFF_REASONS = {
+  not_confident: 'the AI was not confident enough to answer',
+  no_source:
+    'the AI had no source to cite — add knowledge entries (AI Assistant → Knowledge) or products so it can answer from your business data',
+  ai_error: 'the AI could not draft an answer',
+  window_closed: 'the 24-hour reply window had closed',
+  daily_limit: 'the daily auto-pilot limit was reached',
+  conversation_limit: 'the auto-pilot limit for this conversation was reached',
+  turned_off: 'the auto-pilot was turned off while drafting',
+  superseded: 'a newer message arrived while drafting',
+  send_failed: 'the automatic reply could not be sent',
+  delivery_unknown: 'Meta did not confirm the automatic reply',
+};
 
 function MessengerSetup({ businessId, setupAvailable, oauthAvailable, role, onConnected }) {
   const owner = role === 'owner';
@@ -121,7 +138,9 @@ function MessageBubble({ message }) {
         {outgoing && message.deliveryStatus === 'read' && '· Seen'}
         {outgoing &&
           message.deliveryStatus === 'unknown' &&
-          '· Delivery unknown; do not resend yet'}
+          (message.unknownReviewedAt
+            ? '· Delivery unknown; checked in Meta'
+            : '· Delivery unknown; do not resend yet')}
         {outgoing && message.deliveryStatus === 'failed' && '· Failed'}
         {outgoing && message.sentBy === 'ai' && (
           <Badge tone="info" className="ml-1">
@@ -144,9 +163,10 @@ function MessengerInbox() {
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [savingScanMode, setSavingScanMode] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [realtimeStatus, setRealtimeStatus] = useState('connecting');
-  const [acknowledgedUnknownConversationId, setAcknowledgedUnknownConversationId] = useState(null);
+  const [acknowledgingUnknown, setAcknowledgingUnknown] = useState(false);
   const canManage = ['owner', 'manager'].includes(role);
   const canReply = ['owner', 'manager', 'agent'].includes(role);
   const aiSettings = useResource(canReply ? `ai:settings:${business.id}` : null, (signal) =>
@@ -177,6 +197,20 @@ function MessengerInbox() {
   const reloadMessages = messages.reload;
   const channelList = channels.status === 'ready' ? channels.data.channels : [];
   const connected = channelList.filter((channel) => channel.status === 'connected');
+  const reloadChannels = channels.reload;
+  // Pages saved before scan modes existed report no scanMode; the server default is auto.
+  const scanModes = connected.map((channel) => channel.scanMode ?? 'auto');
+  const scanMode =
+    scanModes.length === 0 || scanModes.every((mode) => mode === 'auto')
+      ? 'auto'
+      : scanModes.every((mode) => mode === 'manual')
+        ? 'manual'
+        : 'mixed';
+  const lastSyncedAt = connected
+    .map((channel) => channel.lastSyncedAt)
+    .filter(Boolean)
+    .sort()
+    .at(-1);
   const selectedIdRef = useRef(selectedId);
 
   useEffect(() => {
@@ -254,6 +288,21 @@ function MessengerInbox() {
     };
   }, [liveDown, reloadConversations, reloadMessages]);
 
+  // In auto scan mode the server imports new Messenger messages about once a minute. Live
+  // updates normally announce them; this slower reload covers a dropped socket so arrivals
+  // still appear without pressing Sync now.
+  const autoScanOn = scanModes.includes('auto');
+  useEffect(() => {
+    if (!autoScanOn) return undefined;
+    const timer = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      reloadChannels();
+      reloadConversations();
+      reloadMessages();
+    }, 30_000);
+    return () => clearInterval(timer);
+  }, [autoScanOn, reloadChannels, reloadConversations, reloadMessages]);
+
   useEffect(() => {
     if (rows.length === 0) {
       if (selectedId) setSearchParams({}, { replace: true });
@@ -273,11 +322,15 @@ function MessengerInbox() {
     [messages.status, messages.data],
   );
   const displayedRealtimeStatus = connected.length === 0 ? 'offline' : realtimeStatus;
-  const hasUnknownDelivery =
-    selected?.hasUnknownDelivery ||
-    messageRows.some((message) => message.deliveryStatus === 'unknown');
-  const unknownDeliveryNeedsReview =
-    hasUnknownDelivery && acknowledgedUnknownConversationId !== selected?.id;
+  // Only unreviewed unknown (or stale pending) replies warn. The review is saved on the
+  // server, so once checked in Meta the banner stays gone across reloads and devices.
+  // Stale pending replies are included by the server's hasUnknownDelivery flag.
+  const isUnreviewedUnknown = (message) =>
+    message.direction === 'outbound' &&
+    !message.unknownReviewedAt &&
+    message.deliveryStatus === 'unknown';
+  const unknownMessage = messageRows.find(isUnreviewedUnknown);
+  const unknownDeliveryNeedsReview = Boolean(selected?.hasUnknownDelivery || unknownMessage);
 
   async function doSync() {
     setSyncing(true);
@@ -286,10 +339,42 @@ function MessengerInbox() {
       for (const channel of connected) await syncChannel(business.id, channel.id);
       conversations.reload();
       channels.reload();
+      // The open thread must show what the sync just imported, without a page reload. This
+      // also picks up an auto-pilot hand-over (Needs reply) once its run has finished.
+      messages.reload();
     } catch (requestError) {
       setError(requestError.message);
     } finally {
       setSyncing(false);
+    }
+  }
+
+  async function changeScanMode(mode) {
+    if (savingScanMode || mode === scanMode) return;
+    setSavingScanMode(true);
+    setError('');
+    try {
+      for (const channel of connected) {
+        if ((channel.scanMode ?? 'auto') !== mode) {
+          await setChannelScanMode(business.id, channel.id, mode);
+        }
+      }
+      if (mode === 'auto') {
+        // Scan once right away so switching to auto shows new messages immediately instead
+        // of waiting for the server worker's next minute tick. Best effort: if this sync is
+        // rate-limited or Meta is unavailable, the worker still scans within a minute.
+        for (const channel of connected) {
+          await syncChannel(business.id, channel.id).catch(() => {});
+        }
+        conversations.reload();
+        messages.reload();
+      }
+      channels.reload();
+    } catch (requestError) {
+      setError(requestError.message);
+      channels.reload();
+    } finally {
+      setSavingScanMode(false);
     }
   }
 
@@ -311,6 +396,21 @@ function MessengerInbox() {
     }
   }
 
+  async function acknowledgeUnknown() {
+    if (!selected || acknowledgingUnknown) return;
+    setAcknowledgingUnknown(true);
+    setError('');
+    try {
+      await acknowledgeUnknownDelivery(business.id, selected.id);
+      conversations.reload();
+      messages.reload();
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setAcknowledgingUnknown(false);
+    }
+  }
+
   async function submit(event) {
     event.preventDefault();
     if (!selected || !draft.trim() || sending) return;
@@ -322,7 +422,6 @@ function MessengerInbox() {
         clientRequestId: globalThis.crypto.randomUUID(),
       });
       setDraft('');
-      setAcknowledgedUnknownConversationId(null);
       messages.reload();
       conversations.reload();
     } catch (requestError) {
@@ -409,7 +508,12 @@ function MessengerInbox() {
                   <Badge tone="info">AI auto-pilot on</Badge> ·{' '}
                 </>
               )}
-              Manual sync ·{' '}
+              {scanMode === 'auto'
+                ? 'Auto scan on · checks Messenger every minute'
+                : scanMode === 'manual'
+                  ? 'Manual sync'
+                  : 'Mixed scan modes'}
+              {lastSyncedAt ? ` · last synced ${timeAgo(lastSyncedAt)}` : ''} ·{' '}
               <span aria-live="polite">
                 {displayedRealtimeStatus === 'connected'
                   ? 'Live updates on'
@@ -420,7 +524,35 @@ function MessengerInbox() {
             </p>
           </div>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {canManage && (
+            <div
+              role="group"
+              aria-label="Messenger scan mode"
+              className="flex rounded-full border-[1.5px] border-line-strong p-0.5"
+            >
+              {[
+                { value: 'auto', label: 'Auto scan' },
+                { value: 'manual', label: 'Manual scan' },
+              ].map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  aria-pressed={scanMode === option.value}
+                  disabled={savingScanMode}
+                  onClick={() => changeScanMode(option.value)}
+                  className={cn(
+                    'h-7 rounded-full px-3 text-xs font-bold whitespace-nowrap transition-colors disabled:opacity-50',
+                    scanMode === option.value
+                      ? 'bg-tab text-tab-fg'
+                      : 'text-fg hover:bg-primary-subtle hover:text-primary',
+                  )}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          )}
           {canManage && (
             <Button
               type="button"
@@ -545,7 +677,11 @@ function MessengerInbox() {
                   <EmptyState
                     icon={<InboxIcon />}
                     title="No conversations"
-                    body="Run a manual sync to fetch conversations from the connected Page."
+                    body={
+                      scanMode === 'manual'
+                        ? 'Run a manual sync to fetch conversations from the connected Page.'
+                        : 'Auto scan checks Messenger every minute; new conversations will appear here. You can also press Sync now.'
+                    }
                     headingLevel="h2"
                   />
                 </li>
@@ -634,6 +770,16 @@ function MessengerInbox() {
                   This conversation is resolved. Reopen it to reply.
                 </p>
               )}
+              {selected.autopilotHandoff && (
+                <p
+                  className="border-t border-warning/30 bg-warning-subtle px-4 py-2 text-center text-xs text-warning"
+                  role="note"
+                >
+                  AI auto-pilot handed this to a person:{' '}
+                  {HANDOFF_REASONS[selected.autopilotHandoff] ?? 'it needs a human reply'}. Please
+                  reply.
+                </p>
+              )}
               <form className="border-t border-line bg-surface p-3 md:px-5" onSubmit={submit}>
                 {unknownDeliveryNeedsReview && (
                   <div
@@ -641,16 +787,27 @@ function MessengerInbox() {
                     role="alert"
                   >
                     <p>
-                      A previous reply has unknown delivery status. Check the conversation in Meta
-                      before sending another reply.
+                      A previous reply has unknown delivery status
+                      {unknownMessage
+                        ? ` (sent ${formatTime(unknownMessage.sentAt)}: “${unknownMessage.text.slice(0, 80)}${unknownMessage.text.length > 80 ? '…' : ''}”)`
+                        : selected.unknownDeliveryAt
+                          ? ` (sent ${formatTime(selected.unknownDeliveryAt)}${selected.unknownDeliveryText ? `: “${selected.unknownDeliveryText.slice(0, 80)}”` : ''})`
+                          : ''}
+                      . Check the conversation in Meta before sending another reply.
                     </p>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => setAcknowledgedUnknownConversationId(selected.id)}
-                    >
-                      I checked in Meta
-                    </Button>
+                    {canManage ? (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        loading={acknowledgingUnknown}
+                        disabled={acknowledgingUnknown}
+                        onClick={acknowledgeUnknown}
+                      >
+                        I checked in Meta
+                      </Button>
+                    ) : (
+                      <span>Ask an owner or manager to check it in Meta.</span>
+                    )}
                   </div>
                 )}
                 {canReply && selected.status !== 'resolved' && (
@@ -659,7 +816,9 @@ function MessengerInbox() {
                     drafts={aiDrafts}
                     businessId={business.id}
                     conversationId={selected.id}
-                    disabled={sending || unknownDeliveryNeedsReview}
+                    disabled={sending}
+                    useDisabled={unknownDeliveryNeedsReview}
+                    latestMessageId={messageRows.at(-1)?.id ?? null}
                     onUse={(text) => {
                       setDraft(text.slice(0, 2000));
                       replyRef.current?.focus();

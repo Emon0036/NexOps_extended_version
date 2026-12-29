@@ -7,9 +7,19 @@ import { SuggestionView } from './SuggestionView.jsx';
 
 /**
  * AI reply suggestions for one conversation. A person must put the draft in the reply box,
- * edit it if needed and press Send: nothing here sends a message.
+ * edit it if needed and press Send: nothing here sends a message. Drafting is therefore never
+ * locked by send-safety states (e.g. an unknown-delivery reply awaiting review): `disabled`
+ * blocks drafting itself, while `useDisabled` only blocks putting the draft in the reply box.
  */
-export function AiSuggestionPanel({ businessId, conversationId, disabled, onUse, drafts }) {
+export function AiSuggestionPanel({
+  businessId,
+  conversationId,
+  disabled,
+  useDisabled = false,
+  onUse,
+  drafts,
+  latestMessageId,
+}) {
   const settings = useResource(`ai:settings:${businessId}`, (signal) =>
     getAiSettings(businessId, signal),
   );
@@ -21,7 +31,25 @@ export function AiSuggestionPanel({ businessId, conversationId, disabled, onUse,
     );
   const [copied, setCopied] = useState(false);
 
-  if (settings.status !== 'ready') return null;
+  if (settings.status === 'loading') {
+    return (
+      <p className="mb-2 text-[11px] text-muted" role="status">
+        Loading AI reply suggestions…
+      </p>
+    );
+  }
+  if (settings.status === 'error') {
+    return (
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2" role="alert">
+        <p className="text-[11px] text-danger">
+          AI reply suggestions couldn’t be loaded. Reply yourself or try again.
+        </p>
+        <Button size="sm" icon={<RefreshCw />} onClick={settings.reload}>
+          Retry
+        </Button>
+      </div>
+    );
+  }
   const { provider, settings: ai } = settings.data;
   if (!provider.available) {
     return <p className="mb-2 text-[11px] text-muted">AI reply suggestions are not configured.</p>;
@@ -35,13 +63,16 @@ export function AiSuggestionPanel({ businessId, conversationId, disabled, onUse,
   }
 
   async function generate() {
-    setState({ status: 'loading' });
+    // Remember which message this draft answers: if a newer customer message arrives while
+    // drafting (or afterwards), the draft is stale and must not be used as if it were current.
+    const basedOnMessageId = latestMessageId ?? null;
+    setState({ status: 'loading', basedOnMessageId });
     setCopied(false);
     try {
       const { suggestion } = await requestSuggestion(businessId, conversationId);
-      setState({ status: 'ready', suggestion });
+      setState({ status: 'ready', suggestion, basedOnMessageId });
     } catch (error) {
-      setState({ status: 'error', message: aiErrorMessage(error) });
+      setState({ status: 'error', message: aiErrorMessage(error), basedOnMessageId });
     }
   }
 
@@ -55,6 +86,13 @@ export function AiSuggestionPanel({ businessId, conversationId, disabled, onUse,
   }
 
   const loading = state.status === 'loading';
+  const stale =
+    (state.status === 'ready' || state.status === 'loading') &&
+    latestMessageId !== null &&
+    latestMessageId !== undefined &&
+    state.basedOnMessageId !== null &&
+    state.basedOnMessageId !== undefined &&
+    String(state.basedOnMessageId) !== String(latestMessageId);
   return (
     <section
       className="mb-3 rounded-ui border border-line bg-surface-2 p-3"
@@ -66,10 +104,20 @@ export function AiSuggestionPanel({ businessId, conversationId, disabled, onUse,
           Suggest a reply
         </Button>
       )}
-      {loading && (
+      {loading && !stale && (
         <p className="text-xs text-muted" role="status">
           Drafting a suggestion…
         </p>
+      )}
+      {stale && (
+        <div className="flex flex-wrap items-center justify-between gap-2" role="alert">
+          <p className="text-xs text-warning">
+            A newer message arrived, so this draft may be out of date.
+          </p>
+          <Button size="sm" icon={<RefreshCw />} onClick={generate} disabled={disabled}>
+            Regenerate
+          </Button>
+        </div>
       )}
       {state.status === 'error' && (
         <div className="flex flex-wrap items-center justify-between gap-2" role="alert">
@@ -79,7 +127,7 @@ export function AiSuggestionPanel({ businessId, conversationId, disabled, onUse,
           </Button>
         </div>
       )}
-      {state.status === 'ready' && (
+      {state.status === 'ready' && !stale && (
         <>
           <SuggestionView suggestion={state.suggestion} />
           <div className="mt-3 flex flex-wrap gap-2">
@@ -88,7 +136,7 @@ export function AiSuggestionPanel({ businessId, conversationId, disabled, onUse,
               variant="primary"
               icon={<TextCursorInput />}
               onClick={() => onUse(state.suggestion.reply)}
-              disabled={disabled}
+              disabled={disabled || useDisabled}
             >
               Use in reply
             </Button>

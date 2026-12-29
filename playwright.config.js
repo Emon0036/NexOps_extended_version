@@ -66,7 +66,12 @@ export default defineConfig({
         PORT: apiPort,
         APP_ORIGIN: appOrigin,
         // Must track APP_ORIGIN exactly, or config validation (correctly) refuses to start.
+        // The app id/secret/key are fixed public test-only values: without them CI (which has
+        // no backend/.env) fails validation and the e2e backend never starts.
         META_OAUTH_REDIRECT_URI: `${appOrigin}/oauth/meta/callback`,
+        META_APP_ID: '123456789',
+        META_APP_SECRET: 'e2e-test-only-meta-app-secret',
+        CHANNEL_TOKEN_ENCRYPTION_KEY: Buffer.alloc(32, 9).toString('base64'),
         LOG_LEVEL: 'warn',
         DB_HOST: process.env.TEST_DB_HOST ?? '',
         DB_PORT: process.env.TEST_DB_PORT ?? '3306',

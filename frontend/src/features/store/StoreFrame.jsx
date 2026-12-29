@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp } from 'lucide-react';
 import { CartDrawer } from './CartDrawer.jsx';
 import { useColorMode } from './colorMode.js';
@@ -62,10 +62,14 @@ export function StoreFrame({ store, slug, locale = 'en', preview = false, childr
   const mode = useColorMode(slug, attributes['data-mode'], preview);
   useFavicon(preview ? null : (store.theme?.brand.favicon ?? null));
 
+  const announceTimer = useRef(null);
+  useEffect(() => () => window.clearTimeout(announceTimer.current), []);
   const announce = useCallback((text) => {
-    // Clear first so the same message is announced again.
+    // Clear first so the same message is announced again. The timer is cleared on unmount
+    // so it can never set state on a torn-down tree.
     setMessage('');
-    window.setTimeout(() => setMessage(text), 30);
+    window.clearTimeout(announceTimer.current);
+    announceTimer.current = window.setTimeout(() => setMessage(text), 30);
   }, []);
   const context = useMemo(
     () => ({

@@ -94,6 +94,9 @@ function SettingsTab({ businessId, canEdit }) {
   const usage = useResource(canEdit ? `ai:usage:${businessId}` : null, (signal) =>
     getAiUsage(businessId, signal),
   );
+  const knowledge = useResource(canEdit ? `ai:knowledge:${businessId}` : null, (signal) =>
+    getKnowledge(businessId, signal),
+  );
   const [form, setForm] = useState(null);
   const [accepted, setAccepted] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -119,6 +122,8 @@ function SettingsTab({ businessId, canEdit }) {
       ...(key === 'enabled' && !value ? { autopilot: false } : {}),
     });
   const autopilotAvailable = canEdit && provider.available && values.enabled;
+  const hasActiveKnowledge =
+    knowledge.status === 'ready' && knowledge.data.entries.some((entry) => entry.active);
 
   async function save(event) {
     event.preventDefault();
@@ -217,6 +222,21 @@ function SettingsTab({ businessId, canEdit }) {
               disabled={!autopilotAvailable}
             />
           </div>
+          {values.enabled && knowledge.status === 'ready' && !hasActiveKnowledge && (
+            <div
+              className="space-y-1 rounded-ui border border-warning/30 bg-warning-subtle p-3 text-xs"
+              role="note"
+            >
+              <p className="text-[13px] font-medium">No knowledge entries yet</p>
+              <p className="text-muted">
+                Drafts can only cite your knowledge entries and matching products. With no active
+                knowledge, answers that do not match a product have no source: suggestions will be
+                generic or flagged “Needs a person”, and the auto-pilot will hand over to your team
+                instead of sending. Add FAQs and policies in the Knowledge tab, and make sure your
+                products are added, so the AI has something to answer from.
+              </p>
+            </div>
+          )}
           {values.enabled && values.autopilot && (
             <div
               className="space-y-1 rounded-ui border border-warning/30 bg-warning-subtle p-3 text-xs"
@@ -231,6 +251,10 @@ function SettingsTab({ businessId, canEdit }) {
                 <li>
                   Sends only when the AI is confident and cites your data. Anything else is marked
                   “Needs reply” for your team.
+                </li>
+                <li>
+                  With no knowledge entries and no matching product, there is no source to cite, so
+                  the auto-pilot hands over instead of sending.
                 </li>
                 <li>
                   At most one reply per customer message, {settingsLimits(usage)}; every reply is

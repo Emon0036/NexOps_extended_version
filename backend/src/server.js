@@ -7,6 +7,7 @@ import { countPendingMigrations } from './db/migrator.js';
 import { createDatabasePool, pingDatabase } from './db/pool.js';
 import { createLogger } from './shared/logger.js';
 import { startMetaWebhookWorker } from './modules/webhooks/metaWebhook.worker.js';
+import { startMessengerAutoScan } from './modules/messenger/messenger.autoscan.js';
 import { attachRealtimeServer } from './realtime/socket.js';
 import { startOrderNotifications } from './modules/operations/notifications.service.js';
 import { createMailer } from './shared/mail/mailer.js';
@@ -53,6 +54,9 @@ const server = app.listen(config.port, () => {
 });
 const realtime = attachRealtimeServer(server, { config, db, logger });
 const webhookWorker = startMetaWebhookWorker({ db, io: realtime.io, logger, config });
+// Auto-scan fallback: Pages in auto mode are checked about once a minute even when webhooks
+// are not subscribed/delivered. Pauses while a sleeping host (Render free) is asleep.
+const messengerAutoScan = startMessengerAutoScan({ db, io: realtime.io, logger, config });
 app.locals.realtime.io = realtime.io;
 const imports = startImports(db, config, logger);
 const orderEmails = startOrderNotifications({ db, config, mailer, logger });
@@ -80,6 +84,7 @@ function shutdown(signal) {
   forceExit.unref();
 
   webhookWorker.stop();
+  messengerAutoScan.stop();
   imports.stop();
   orderEmails.stop();
   chatRetention.stop();

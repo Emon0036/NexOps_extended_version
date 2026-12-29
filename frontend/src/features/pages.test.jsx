@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { mockApi } from '../test/mockApi.js';
@@ -241,6 +241,9 @@ describe('business screens', () => {
             latestText: 'Hi',
             latestDirection: 'inbound',
             pageName: 'Test Page',
+            hasUnknownDelivery: true,
+            unknownDeliveryText: 'Previous reply',
+            unknownDeliveryAt: '2026-12-01T10:00:00.000Z',
           },
         ],
         messages: {
@@ -263,14 +266,32 @@ describe('business screens', () => {
         ],
       },
     });
-    renderRoute('/app/101/inbox');
-    const reply = await screen.findByRole('textbox', { name: 'Reply to Test Customer' });
+    const first = renderRoute('/app/101/inbox');
+    let reply = await screen.findByRole('textbox', { name: 'Reply to Test Customer' });
     await screen.findByText(/delivery unknown/i);
     expect(reply).toBeDisabled();
     expect(screen.getByText(/check the conversation in meta/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/Previous reply/).length).toBeGreaterThan(1);
 
     await user.click(screen.getByRole('button', { name: 'I checked in Meta' }));
+    await waitFor(() => expect(reply).toBeEnabled());
+    expect(
+      api.calls.filter(
+        (call) =>
+          call.method === 'POST' &&
+          call.path ===
+            '/businesses/101/conversations/conversation-unknown/unknown-delivery/acknowledge',
+      ),
+    ).toHaveLength(1);
+    expect(screen.queryByText(/check the conversation in meta/i)).not.toBeInTheDocument();
+
+    // The review is saved server-side: a fresh mount (reload) does not bring the banner back.
+    first.unmount();
+    renderRoute('/app/101/inbox');
+    reply = await screen.findByRole('textbox', { name: 'Reply to Test Customer' });
+    await screen.findByText(/checked in Meta/i);
     expect(reply).toBeEnabled();
+    expect(screen.queryByText(/check the conversation in meta/i)).not.toBeInTheDocument();
     await user.type(reply, 'A new reply');
     await user.click(screen.getByRole('button', { name: 'Send' }));
     await screen.findByText('MESSAGE_DELIVERY_UNKNOWN');

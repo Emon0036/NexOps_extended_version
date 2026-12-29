@@ -10,6 +10,48 @@ const WINDOW_MS = 24 * 60 * 60 * 1000;
 // Meta stamps messages with its own clock. A customer message that just arrived can carry a time
 // slightly ahead of this server's clock; only a time well in the future is treated as invalid.
 const CLOCK_SKEW_MS = 5 * 60 * 1000;
+// A conversation updated shortly before the previous sync may not have been visible to that
+// sync, so auto-scan re-checks a small overlap window instead of trusting the boundary.
+const SYNC_GRACE_MS = 5 * 60 * 1000;
+// On the first sync there is no boundary: only very recent customer messages may start the
+// auto-pilot, so connecting a Page never auto-replies to its historical backlog.
+const FIRST_SYNC_AUTOPILOT_MS = 15 * 60 * 1000;
+// One sync hands at most this many new customer messages to the auto-pilot.
+const MAX_AUTOPILOT_TRIGGERS_PER_SYNC = 20;
+
+const toTime = (value) => {
+  if (!value) return null;
+  const time = new Date(value).valueOf();
+  return Number.isNaN(time) ? null : time;
+};
+
+/**
+ * Whether a conversation needs its messages fetched on this sync. Without a previous sync (or
+ * without a usable updated_time) everything is fetched, as before; afterwards only
+ * conversations touched since the grace window, which keeps a once-a-minute scan affordable.
+ */
+export function shouldFetchConversation({ updatedAt, previousSyncedAt }) {
+  const previous = toTime(previousSyncedAt);
+  const updated = toTime(updatedAt);
+  if (previous === null || updated === null) return true;
+  return updated > previous - SYNC_GRACE_MS;
+}
+
+/**
+ * Whether a genuinely new inbound message may start the auto-pilot: inside Meta's 24-hour
+ * reply window, and not historical backlog (after the previous sync's grace window, or, on the
+ * first sync, sent within the last few minutes). "Newest in its conversation" is checked by
+ * the caller, and runAutopilot re-checks every guardrail before sending.
+ */
+export function isAutopilotTriggerEligible({ sentAt, previousSyncedAt, now = Date.now() }) {
+  const sent = toTime(sentAt);
+  if (sent === null) return false;
+  const ageMs = now - sent;
+  if (ageMs > WINDOW_MS || ageMs < -CLOCK_SKEW_MS) return false;
+  const previous = toTime(previousSyncedAt);
+  if (previous === null) return ageMs <= FIRST_SYNC_AUTOPILOT_MS;
+  return sent > previous - SYNC_GRACE_MS;
+}
 
 function messageShape(row) {
   return {
@@ -21,6 +63,9 @@ function messageShape(row) {
       row.author_kind === 'ai_autopilot' ? 'ai' : row.author_kind === 'person' ? 'person' : null,
     sentAt: new Date(row.sent_at).toISOString(),
     deliveryStatus: row.delivery_status,
+    unknownReviewedAt: row.unknown_reviewed_at
+      ? new Date(row.unknown_reviewed_at).toISOString()
+      : null,
   };
 }
 
@@ -76,15 +121,54 @@ export async function listChannels(db, membership, config) {
       status: row.status,
       lastSyncedAt: row.last_synced_at?.toISOString() ?? null,
       webhookSubscribed: Boolean(row.webhook_subscribed_at),
+      scanMode: row.scan_mode ?? 'auto',
+      lastScanAttemptAt: row.last_scan_attempt_at?.toISOString() ?? null,
     })),
   };
 }
 
-export async function syncChannel(db, config, membership, channelId) {
+/**
+ * Switches one connected Page between automatic scanning (the server checks Meta about once a
+ * minute) and manual scanning (only Sync now). Tenant-scoped; a disconnected or other
+ * business's Page is a 404, like the other channel actions.
+ */
+export async function setChannelScanMode(db, membership, actor, channelId, scanMode) {
+  await withTransaction(db, async (conn) => {
+    const channel = await repo.findChannel(conn, membership.businessId, channelId, {
+      forUpdate: true,
+    });
+    if (!channel || channel.status !== 'connected') throw notFound();
+    await repo.updateChannelScanMode(conn, membership.businessId, channelId, scanMode);
+    await insertAuditLog(conn, {
+      action: 'messenger.channel_scan_mode_changed',
+      resourceType: 'channel',
+      resourceId: channelId,
+      businessId: membership.businessId,
+      actorUserId: actor.userId,
+      requestId: actor.requestId,
+      metadata: { from: channel.scan_mode ?? 'auto', to: scanMode },
+    });
+  });
+  return { channel: { id: String(channelId), scanMode } };
+}
+
+/**
+ * Imports conversations/messages from Meta, idempotently. Genuinely new inbound messages that
+ * are the newest in their conversation and pass isAutopilotTriggerEligible are handed to
+ * `options.onNewInbound` after the import commits, so a manual sync or an auto-scan starts the
+ * AI auto-pilot exactly like a webhook delivery does (the callback is injected to avoid a
+ * circular import with the auto-pilot). `options.onConversationUpdated` fires for every
+ * conversation that gained a message, for realtime refresh. Callback failures never fail the
+ * sync: the import is already committed.
+ */
+export async function syncChannel(db, config, membership, channelId, options = {}) {
   const channel = await repo.findChannel(db, membership.businessId, channelId);
   if (!channel || channel.status === 'disconnected') throw notFound();
   const token = pageToken(channel, config);
-  const meta = createMetaClient({ version: config.messenger.graphApiVersion });
+  const meta =
+    options.metaClient ?? createMetaClient({ version: config.messenger.graphApiVersion });
+  const previousSyncedAt = channel.last_synced_at ?? null;
+  const now = options.now ?? Date.now();
 
   let conversations;
   try {
@@ -96,12 +180,16 @@ export async function syncChannel(db, config, membership, channelId) {
 
   let importedConversations = 0;
   let importedMessages = 0;
+  let newMessages = 0;
+  const triggers = [];
+  const updatedConversationIds = [];
   for (const item of conversations) {
     const contact = item.participants.find((p) => p.id !== channel.external_account_id);
     if (!contact) continue;
     const parsedUpdatedAt = item.updatedAt ? new Date(item.updatedAt) : null;
     const updatedAt =
       parsedUpdatedAt && !Number.isNaN(parsedUpdatedAt.valueOf()) ? parsedUpdatedAt : null;
+    if (!shouldFetchConversation({ updatedAt, previousSyncedAt })) continue;
     let remoteMessages;
     try {
       remoteMessages = await meta.listMessages(item.id, token);
@@ -124,17 +212,82 @@ export async function syncChannel(db, config, membership, channelId) {
         { ...item, updatedAt },
       );
       let newest = updatedAt;
+      let newestTime = toTime(updatedAt);
+      let newestDirection = null;
+      const newInbound = [];
+      let conversationNewMessages = 0;
+      let conversationChanged = false;
       for (const remote of remoteMessages) {
         const date = new Date(remote.sentAt);
         if (Number.isNaN(date.valueOf())) continue;
         const direction = remote.senderId === channel.external_account_id ? 'outbound' : 'inbound';
-        await repo.upsertMessage(conn, membership.businessId, conversationId, {
-          ...remote,
-          sentAt: date,
-          direction,
-        });
+        const existingId = await repo.findMessageIdByExternalId(
+          conn,
+          membership.businessId,
+          conversationId,
+          remote.id,
+        );
+        // A Page message Meta reports may be the copy of a local reply whose delivery was
+        // never confirmed: reconcile that row instead of duplicating it and warning forever.
+        const reconciledId =
+          !existingId && direction === 'outbound'
+            ? await repo.reconcileOutboundMessage(conn, membership.businessId, conversationId, {
+                externalId: remote.id,
+                text: remote.text,
+                sentAt: date,
+              })
+            : null;
+        if (reconciledId) {
+          conversationChanged = true;
+        } else {
+          await repo.upsertMessage(conn, membership.businessId, conversationId, {
+            ...remote,
+            sentAt: date,
+            direction,
+          });
+        }
         if (!newest || date > new Date(newest)) newest = date;
+        if (newestTime === null || date.valueOf() > newestTime) {
+          newestTime = date.valueOf();
+          newestDirection = direction;
+        } else if (date.valueOf() === newestTime && direction === 'outbound') {
+          // A Page reply at the same instant as the customer message means it is answered.
+          newestDirection = 'outbound';
+        }
         importedMessages += 1;
+        if (!existingId && !reconciledId) {
+          newMessages += 1;
+          conversationNewMessages += 1;
+          if (direction === 'inbound') {
+            const messageId = await repo.findMessageIdByExternalId(
+              conn,
+              membership.businessId,
+              conversationId,
+              remote.id,
+            );
+            if (messageId) newInbound.push({ messageId, sentAt: date });
+          }
+        }
+      }
+      if (conversationNewMessages > 0 || conversationChanged) {
+        updatedConversationIds.push(conversationId);
+      }
+      // Only the newest message of the conversation may start the auto-pilot, and only when
+      // this sync is the first to see it; runAutopilot claims each message at most once.
+      if (newestDirection === 'inbound' && triggers.length < MAX_AUTOPILOT_TRIGGERS_PER_SYNC) {
+        const candidate = newInbound
+          .filter((entry) => entry.sentAt.valueOf() === newestTime)
+          .at(-1);
+        if (
+          candidate &&
+          isAutopilotTriggerEligible({ sentAt: candidate.sentAt, previousSyncedAt, now })
+        ) {
+          triggers.push({
+            businessId: membership.businessId,
+            conversationId,
+            messageId: candidate.messageId,
+          });
+        }
       }
       if (newest) {
         await conn.execute(
@@ -150,7 +303,32 @@ export async function syncChannel(db, config, membership, channelId) {
   await withTransaction(db, (conn) =>
     repo.touchChannelSync(conn, membership.businessId, channelId),
   );
-  return { conversations: importedConversations, messages: importedMessages };
+
+  const dispatch = (callback, payload) => {
+    try {
+      const result = callback?.(payload);
+      if (result && typeof result.catch === 'function') result.catch(() => {});
+      return Boolean(callback);
+    } catch {
+      return Boolean(callback);
+    }
+  };
+  for (const conversationId of updatedConversationIds) {
+    dispatch(options.onConversationUpdated, {
+      businessId: membership.businessId,
+      conversationId,
+    });
+  }
+  let autopilotTriggered = 0;
+  for (const trigger of triggers) {
+    if (dispatch(options.onNewInbound, trigger)) autopilotTriggered += 1;
+  }
+  return {
+    conversations: importedConversations,
+    messages: importedMessages,
+    newMessages,
+    autopilotTriggered,
+  };
 }
 
 /** The auto-pilot's latest hand-over reason while the customer still waits for a reply. */
@@ -172,7 +350,12 @@ export async function listConversations(db, membership, query) {
       status: row.status,
       contactName: row.contact_name,
       unreadCount: Number(row.unread_count),
-      hasUnknownDelivery: Boolean(row.has_unknown_delivery),
+      // EXISTS comes back as a big-number string ('0'/'1'); Boolean('0') would be true.
+      hasUnknownDelivery: Number(row.has_unknown_delivery) === 1,
+      unknownDeliveryText: row.unknown_delivery_text ?? null,
+      unknownDeliveryAt: row.unknown_delivery_at
+        ? new Date(row.unknown_delivery_at).toISOString()
+        : null,
       lastMessageAt: row.last_message_at?.toISOString() ?? null,
       latestText: row.latest_text ?? '',
       latestDirection: row.latest_direction,
@@ -295,6 +478,41 @@ export async function sendMessage(db, config, membership, actor, conversationId,
     message: messageShape(rows.find((row) => String(row.id) === pending.id)),
     deliveryNote: 'Meta accepted the API request; delivery to the recipient is not confirmed.',
   };
+}
+
+/**
+ * Records that a person checked the unconfirmed reply/replies in Meta. Persisted and
+ * idempotent, so the warning stays gone across reloads and devices; a later unconfirmed
+ * reply warns again because it has no review stamp.
+ */
+export async function acknowledgeUnknownDelivery(db, membership, actor, conversationId) {
+  let acknowledged = 0;
+  let hasUnknownDelivery = false;
+  await withTransaction(db, async (conn) => {
+    const conversation = await repo.findConversation(conn, membership.businessId, conversationId, {
+      forUpdate: true,
+    });
+    if (!conversation) throw notFound();
+    acknowledged = await repo.acknowledgeUnknownDelivery(
+      conn,
+      membership.businessId,
+      conversationId,
+      actor.userId,
+    );
+    hasUnknownDelivery = await repo.hasUnknownDelivery(conn, membership.businessId, conversationId);
+    if (acknowledged > 0) {
+      await insertAuditLog(conn, {
+        action: 'messenger.unknown_delivery_acknowledged',
+        resourceType: 'conversation',
+        resourceId: conversationId,
+        businessId: membership.businessId,
+        actorUserId: actor.userId,
+        requestId: actor.requestId,
+        metadata: { acknowledged },
+      });
+    }
+  });
+  return { acknowledged, hasUnknownDelivery };
 }
 
 export async function setConversationStatus(db, membership, actor, conversationId, status) {
