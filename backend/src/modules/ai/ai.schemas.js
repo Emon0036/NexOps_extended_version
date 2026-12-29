@@ -1,3 +1,4 @@
+import { reportDates, validDates } from '../operations/operations.schemas.js';
 import { z } from 'zod';
 
 const ID = z.string().regex(/^[1-9]\d{0,19}$/, 'Invalid ID.');
@@ -37,6 +38,8 @@ export const knowledgeBody = z.strictObject({
   title: plainText(160),
   body: plainText(2000),
   active: z.boolean().optional(),
+  // One Page's conversations only; null (the default) is every Page and the website.
+  channelId: z.union([ID, z.null()]).optional(),
 });
 
 export const knowledgePatchBody = knowledgeBody
@@ -45,3 +48,5 @@ export const knowledgePatchBody = knowledgeBody
 
 export const testBody = z.strictObject({ message: plainText(1000) });
 export const askBody = z.strictObject({ question: plainText(500) });
+
+export const copilotBody = askBody.extend(reportDates).refine(validDates, 'Select up to 366 days.');

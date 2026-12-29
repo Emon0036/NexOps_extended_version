@@ -7,6 +7,7 @@
  *   GET /auth/csrf, kept in memory only, and replaced when sign-in returns a new one.
  * - Refresh: a 401 triggers ONE shared POST /auth/refresh (parallel requests wait for the same
  *   one), then the request is retried once. If refresh fails, session-expired listeners run.
+ *   Store customer sessions (401 CUSTOMER_UNAUTHENTICATED) are separate and never refreshed.
  */
 
 const API_BASE = '/api/v1';
@@ -58,10 +59,14 @@ export function resetApiClient() {
 }
 
 /** One fetch with timeout; returns the response and parsed JSON (or null). */
-async function send(path, { method = 'GET', body, signal, timeoutMs, csrf } = {}) {
+async function send(
+  path,
+  { method = 'GET', body, file, download = false, signal, timeoutMs, csrf } = {},
+) {
   const timeoutSignal = AbortSignal.timeout(timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const headers = { Accept: 'application/json' };
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (file) headers['Content-Type'] = file.type;
+  else if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (csrf) headers['X-CSRF-Token'] = csrf;
 
   let response;
@@ -69,7 +74,7 @@ async function send(path, { method = 'GET', body, signal, timeoutMs, csrf } = {}
     response = await fetch(`${API_BASE}${path}`, {
       method,
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: file ?? (body === undefined ? undefined : JSON.stringify(body)),
       credentials: 'include',
       signal: signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal,
     });
@@ -77,6 +82,9 @@ async function send(path, { method = 'GET', body, signal, timeoutMs, csrf } = {}
     if (signal?.aborted) throw error;
     throw new ApiError(0, 'NETWORK_ERROR', 'Could not reach the server.');
   }
+
+  // A failed download still answers with the usual JSON error.
+  if (download && response.ok) return { response, data: await response.blob() };
 
   const text = await response.text();
   let data = null;
@@ -147,16 +155,23 @@ function toApiError(response, data) {
 /**
  * Performs a JSON request against the versioned API.
  * @param {string} path Path relative to /api/v1, e.g. '/health'.
- * @param {{ method?: string, body?: unknown, signal?: AbortSignal, timeoutMs?: number }} [options]
+ * `file` sends a File or Blob as the raw request body with its own Content-Type (image uploads).
+ * `download` returns the response body as a Blob instead of parsing it.
+ * @param {{ method?: string, body?: unknown, file?: Blob, download?: boolean, signal?: AbortSignal, timeoutMs?: number }} [options]
  * @returns {Promise<any>} Parsed JSON body (or null for empty responses).
  */
-export async function apiRequest(path, { method = 'GET', body, signal, timeoutMs } = {}) {
+export async function apiRequest(
+  path,
+  { method = 'GET', body, file, download, signal, timeoutMs } = {},
+) {
   const upper = method.toUpperCase();
   const needsCsrf = !SAFE_METHODS.has(upper);
   const attempt = async () =>
     send(path, {
       method: upper,
       body,
+      file,
+      download,
       signal,
       timeoutMs,
       csrf: needsCsrf ? await ensureCsrfToken() : undefined,
@@ -169,7 +184,12 @@ export async function apiRequest(path, { method = 'GET', body, signal, timeoutMs
     ({ response, data } = await attempt());
   }
 
-  if (response.status === 401 && !NO_REFRESH_PATHS.has(path)) {
+  // The public store API (/storefronts/...) never uses the staff session: a 401 there (wrong
+  // shopper password, ended store session) must not refresh staff tokens or run the staff app's
+  // session-expired listeners.
+  const customerSession =
+    path.startsWith('/storefronts/') || data?.error?.code === 'CUSTOMER_UNAUTHENTICATED';
+  if (response.status === 401 && !NO_REFRESH_PATHS.has(path) && !customerSession) {
     const outcome = await refreshSession();
     if (outcome !== 'failed') ({ response, data } = await attempt());
     if (response.status === 401) {

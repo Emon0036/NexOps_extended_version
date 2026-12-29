@@ -17,6 +17,28 @@ const identifier = z
   .max(64)
   .regex(/^[A-Za-z0-9_$-]+$/, 'may contain only letters, digits, _, $ and -');
 
+/**
+ * Rebuilds a PEM bundle pasted into a single environment variable: hosting dashboards may turn its
+ * line breaks into spaces or literal "\n". Returns undefined when there is no certificate in it.
+ * @param {string} text
+ */
+export function normalizeCertificate(text) {
+  const blocks = [
+    ...text
+      .replaceAll('\\n', '\n')
+      .matchAll(/-----BEGIN CERTIFICATE-----([A-Za-z0-9+/=\s]+)-----END CERTIFICATE-----/g),
+  ].map(([, body]) =>
+    body
+      .replace(/\s+/g, '')
+      .match(/.{1,64}/g)
+      ?.join('\n'),
+  );
+  if (blocks.length === 0 || blocks.some((body) => !body)) return undefined;
+  return blocks
+    .map((body) => `-----BEGIN CERTIFICATE-----\n${body}\n-----END CERTIFICATE-----\n`)
+    .join('');
+}
+
 const databaseSchema = z.object({
   HOST: z
     .string()
@@ -29,6 +51,7 @@ const databaseSchema = z.object({
   PASSWORD: z.string().min(1).max(256),
   SSL_MODE: z.enum(DB_SSL_MODES).default('verify'),
   CA_PATH: z.string().min(1).optional(),
+  CA_CERT: z.string().min(1).max(20_000).optional(),
   CONNECTION_LIMIT: z.coerce.number().int().min(1).max(50).default(5),
 });
 
@@ -41,6 +64,7 @@ const databaseSchema = z.object({
  * @property {string} password
  * @property {'verify'|'disabled'} sslMode
  * @property {string} [caPath]  PEM bundle used instead of the system CAs when the provider requires it.
+ * @property {string} [caCert]  The same bundle as text, for hosts where adding a file is awkward.
  * @property {number} connectionLimit
  */
 
@@ -77,10 +101,19 @@ export function parseDatabaseConfig(source, prefix, { isProduction = false } = {
     issues.push(`${prefix}PASSWORD: contains whitespace; it should hold only the password`);
   }
   if (db.SSL_MODE === 'disabled' && (isProduction || !isLoopbackHost(db.HOST))) {
-    issues.push(`${prefix}SSL_MODE: 'disabled' is only allowed for a local (loopback) host`);
+    issues.push(
+      `${prefix}SSL_MODE: 'disabled' is only allowed for a local (loopback) host outside production`,
+    );
   }
   if (db.CA_PATH && !existsSync(db.CA_PATH)) {
     issues.push(`${prefix}CA_PATH: file not found`);
+  }
+  const caCert = db.CA_CERT ? normalizeCertificate(db.CA_CERT) : undefined;
+  if (db.CA_CERT && !caCert) {
+    issues.push(`${prefix}CA_CERT: must hold the whole certificate, BEGIN and END lines included`);
+  }
+  if (db.CA_CERT && db.CA_PATH) {
+    issues.push(`${prefix}CA_CERT: set either ${prefix}CA_CERT or ${prefix}CA_PATH, not both`);
   }
   if (issues.length > 0) return { issues };
 
@@ -94,6 +127,7 @@ export function parseDatabaseConfig(source, prefix, { isProduction = false } = {
       password: db.PASSWORD,
       sslMode: db.SSL_MODE,
       caPath: db.CA_PATH,
+      caCert,
       connectionLimit: db.CONNECTION_LIMIT,
     }),
   };

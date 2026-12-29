@@ -62,7 +62,7 @@ export const BUSINESS_CATEGORIES = [
   'General store',
 ];
 
-const MARK_COLORS = ['#5B5FEF', '#0EA5E9', '#16A34A', '#D97706', '#DB2777', '#7C3AED', '#0D9488'];
+const MARK_COLORS = ['#b4471f', '#2b5c86', '#2a6e45', '#8a5205', '#8a3d5c', '#6b4a2f', '#1f6b6b'];
 
 /** Display-only extras (initials and a stable colour) derived from the real business. */
 export function withMark(business) {

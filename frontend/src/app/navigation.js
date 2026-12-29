@@ -8,6 +8,7 @@ import {
   Settings,
   ShoppingCart,
   Sparkles,
+  Store,
   Users,
   UsersRound,
   Wallet,
@@ -31,6 +32,7 @@ export const NAV_GROUPS = [
     items: [
       { section: 'orders', label: 'Orders', icon: ShoppingCart },
       { section: 'products', label: 'Products', icon: Package },
+      { section: 'storefront', label: 'Storefront', icon: Store },
       { section: 'inventory', label: 'Inventory', icon: Boxes },
       { section: 'customers', label: 'Customers', icon: Users },
       { section: 'finance', label: 'Finance', icon: Wallet },

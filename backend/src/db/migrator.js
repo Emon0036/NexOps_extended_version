@@ -9,7 +9,7 @@ export const MIGRATIONS_DIR = fileURLToPath(
 );
 
 const FILE_PATTERN = /^(\d{4})_([a-z0-9_]+)\.sql$/;
-const LOCK_NAME = 'nexops_schema_migrations';
+export const LOCK_NAME = 'nexops_schema_migrations';
 const LOCK_TIMEOUT_SECONDS = 10;
 
 const HISTORY_TABLE_SQL = `CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -92,13 +92,17 @@ export function loadMigrations(dir = MIGRATIONS_DIR) {
  * Compares the files with the history table and returns the migrations still to apply.
  * @param {Migration[]} migrations
  * @param {{ version: string, name: string, checksum: string }[]} applied
+ * @param {{ allowNewer?: boolean }} [options]  Accept a database that a later release already
+ *   updated, so a host can roll back to this build. Migrations are additive, so older code runs on it.
  * @returns {Migration[]}
  */
-export function planMigrations(migrations, applied) {
+export function planMigrations(migrations, applied, { allowNewer = false } = {}) {
+  const newest = migrations.at(-1)?.version ?? '';
   const byVersion = new Map(migrations.map((migration) => [migration.version, migration]));
   for (const row of applied) {
     const file = byVersion.get(row.version);
     if (!file) {
+      if (allowNewer && row.version > newest) continue;
       throw new MigrationError(`Applied migration ${row.name} has no file in this checkout`);
     }
     if (file.checksum !== row.checksum || file.name !== row.name) {
@@ -131,16 +135,32 @@ async function readHistory(connection) {
 }
 
 /**
+ * How many migrations of this build the database does not have yet. Read-only and lock-free, for
+ * the startup check; edited or missing files are the migration command's business.
+ */
+export async function countPendingMigrations(pool, dir = MIGRATIONS_DIR) {
+  const history = await readHistory(pool).catch((error) => {
+    if (error?.code === 'ER_NO_SUCH_TABLE') return []; // An empty database: everything is pending.
+    throw error;
+  });
+  const applied = new Set(history.map((row) => row.version));
+  return loadMigrations(dir).filter((m) => !applied.has(m.version)).length;
+}
+
+/**
  * Applies pending migrations in order, holding a named lock so two runners cannot interleave.
  * Each migration is recorded only after all its statements succeed. MySQL DDL commits
  * implicitly, so a failure part-way through a migration is NOT rolled back: the error names the
  * migration and statement so it can be repaired by hand before re-running.
  *
  * @param {import('mysql2/promise').Pool} pool
- * @param {{ dir?: string, dryRun?: boolean, log?: (message: string) => void }} [options]
+ * @param {{ dir?: string, dryRun?: boolean, allowNewer?: boolean, log?: (message: string) => void }} [options]
  * @returns {Promise<{ applied: string[], pending: string[], alreadyApplied: number }>}
  */
-export async function runMigrations(pool, { dir = MIGRATIONS_DIR, dryRun = false, log } = {}) {
+export async function runMigrations(
+  pool,
+  { dir = MIGRATIONS_DIR, dryRun = false, allowNewer = false, log } = {},
+) {
   const migrations = loadMigrations(dir);
   const connection = await pool.getConnection();
   let locked = false;
@@ -157,7 +177,7 @@ export async function runMigrations(pool, { dir = MIGRATIONS_DIR, dryRun = false
 
     await connection.query(HISTORY_TABLE_SQL);
     const history = await readHistory(connection);
-    const pending = planMigrations(migrations, history);
+    const pending = planMigrations(migrations, history, { allowNewer });
     if (dryRun) {
       return { applied: [], pending: pending.map((m) => m.name), alreadyApplied: history.length };
     }

@@ -2,6 +2,7 @@ import { withTransaction } from '../../db/pool.js';
 import { AppError } from '../../shared/errors.js';
 import { hasCapability } from '../../shared/security/permissions.js';
 import { insertAuditLog } from '../audit/audit.repository.js';
+import { paidOrder, receivedAmount } from '../operations/reportRange.js';
 import * as repo from './businesses.repository.js';
 
 /** Upper bound for the business list; far above any real account, but never unbounded. */
@@ -108,9 +109,8 @@ export async function getOverview(db, membership) {
   }
   if (hasCapability(membership.role, 'finance.read')) {
     const [revenue] = await db.execute(
-      `SELECT COALESCE(SUM(total),0) AS total FROM orders
-        WHERE business_id=? AND status NOT IN ('cancelled','returned')
-          AND payment_status IN ('paid','cod')`,
+      `SELECT COALESCE(SUM(${receivedAmount}),0) AS total FROM orders o
+        WHERE o.business_id=? AND ${paidOrder}`,
       [membership.businessId],
     );
     counts.revenue = revenue[0].total;

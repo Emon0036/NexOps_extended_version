@@ -53,6 +53,97 @@ describe('Stock alerts', () => {
   });
 });
 
+describe('Business copilot', () => {
+  it('clears the answer and question across tenants and preserves the filtered source link', async () => {
+    const user = userEvent.setup();
+    mockApi();
+    const { router } = renderRoute('/app/101/ai?tab=ask&context=orders');
+    expect(await screen.findByRole('textbox', { name: 'Your question' })).toHaveValue(
+      'Which orders are pending?',
+    );
+    await user.click(screen.getByRole('button', { name: 'আজ কত টাকার অর্ডার এসেছে?' }));
+    await user.click(screen.getByRole('button', { name: 'Ask AI' }));
+    expect(await screen.findByText(/AI commentary is off/)).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: 'View orders' })[0]).toHaveAttribute(
+      'href',
+      '/app/101/orders?from=2026-12-13&to=2026-12-13&scope=eligible',
+    );
+    await router.navigate('/app/102/ai?tab=ask');
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: 'Your question' })).toHaveValue(''),
+    );
+    expect(screen.queryByText(/AI commentary is off/)).not.toBeInTheDocument();
+  });
+});
+describe('Copilot breakdowns', () => {
+  const answerWith = (report) =>
+    mockApi({
+      routes: {
+        'POST /businesses/101/ai/copilot': () => [
+          200,
+          {
+            asOf: '2026-12-13T10:00:00.000Z',
+            from: '2026-12-13',
+            to: '2026-12-13',
+            currency: 'BDT',
+            ai: 'off',
+            ...report,
+          },
+        ],
+      },
+    });
+  const ask = async (question) => {
+    const user = userEvent.setup();
+    renderRoute('/app/101/ai?tab=ask');
+    await user.type(await screen.findByRole('textbox', { name: 'Your question' }), question);
+    await user.click(screen.getByRole('button', { name: 'Ask AI' }));
+    await screen.findByText(/AI commentary is off/);
+  };
+
+  it('links alerts and rows to exactly the orders they counted', async () => {
+    answerWith({
+      topic: 'channels',
+      metrics: { orders: 3, orderValue: '300.00', collected: '0.00' },
+      rows: [
+        {
+          source: 'storefront',
+          label: 'Elora',
+          page: true,
+          orders: 2,
+          amount: '200.00',
+          collected: '0.00',
+          filter: { scope: 'eligible', source: 'storefront', referral: '7' },
+        },
+      ],
+      categories: [{ label: null, units: 3, amount: '300.00' }],
+    });
+    await ask('Sales by Page');
+    expect(
+      screen.getByRole('link', { name: '3 orders are waiting to be confirmed' }),
+    ).toHaveAttribute('href', '/app/101/orders?scope=eligible&status=pending');
+    expect(screen.getByRole('link', { name: 'Page: Elora' })).toHaveAttribute(
+      'href',
+      '/app/101/orders?from=2026-12-13&to=2026-12-13&scope=eligible&source=storefront&referral=7',
+    );
+    expect(screen.getByRole('row', { name: 'No category 3 ৳300' })).toBeInTheDocument();
+    expect(screen.getByText(/add up to the order value once/)).toBeInTheDocument();
+  });
+
+  it('says profit is incomplete when a supplier’s costs are hidden', async () => {
+    answerWith({
+      topic: 'finance',
+      costGap: 'restricted',
+      partlyReturned: 1,
+      metrics: { revenue: '900.00', paidCount: 1, expenses: '0.00', cogs: null, profit: null },
+    });
+    await ask('Profit');
+    expect(screen.getAllByText('Unavailable')).toHaveLength(2);
+    expect(
+      screen.getByText(/supplied by a business whose costs you cannot see/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/1 paid order had items returned/)).toBeInTheDocument();
+  });
+});
 describe('Owner inventory assistant', () => {
   it(
     'lets the owner ask a question and shows the answer with its sources, changing nothing',
@@ -75,6 +166,7 @@ describe('Owner inventory assistant', () => {
       });
       renderRoute('/app/101/ai');
       await user.click(await screen.findByRole('tab', { name: 'Ask AI' }));
+      await user.click(screen.getByRole('button', { name: 'Inventory detail' }));
       await user.click(screen.getByRole('button', { name: 'What should I restock first?' }));
       await user.click(screen.getByRole('button', { name: 'Ask AI' }));
 
@@ -105,11 +197,12 @@ describe('Owner inventory assistant', () => {
     },
   );
 
-  it('shows a clear error when AI is unavailable, and has no Ask tab for a manager', async () => {
+  it('shows a clear error when AI is unavailable, and limits managers to business reports', async () => {
     const user = userEvent.setup();
     mockApi({ ai: { available: false } });
     renderRoute('/app/101/ai');
     await user.click(await screen.findByRole('tab', { name: 'Ask AI' }));
+    await user.click(screen.getByRole('button', { name: 'Inventory detail' }));
     await user.type(screen.getByRole('textbox', { name: 'Your question' }), 'Stock?');
     await user.click(screen.getByRole('button', { name: 'Ask AI' }));
     await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument());
@@ -118,6 +211,7 @@ describe('Owner inventory assistant', () => {
     mockApi({ ai: { available: true } });
     renderRoute('/app/102/ai');
     expect(await screen.findByRole('tab', { name: 'Settings' })).toBeInTheDocument();
-    expect(screen.queryByRole('tab', { name: 'Ask AI' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: 'Ask AI' }));
+    expect(screen.queryByRole('button', { name: 'Inventory detail' })).not.toBeInTheDocument();
   });
 });

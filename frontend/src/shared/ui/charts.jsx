@@ -4,7 +4,7 @@
 export function ChartTooltip({ active, payload, label, format = String, names = {} }) {
   if (!active || !payload?.length) return null;
   return (
-    <div className="min-w-36 rounded-ui border border-line bg-surface px-3 py-2 text-xs shadow-pop">
+    <div className="min-w-36 rounded-ui border-[1.5px] border-edge bg-surface px-3 py-2 text-xs shadow-pop">
       {label !== undefined && <div className="mb-1.5 font-medium">{label}</div>}
       {payload.map((point) => (
         <div

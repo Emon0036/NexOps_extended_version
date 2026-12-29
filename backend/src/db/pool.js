@@ -16,10 +16,8 @@ const SESSION_SQL =
  */
 function sslOptions(config) {
   if (config.sslMode === 'disabled') return undefined;
-  return {
-    rejectUnauthorized: true,
-    ...(config.caPath ? { ca: readFileSync(config.caPath, 'utf8') } : {}),
-  };
+  const ca = config.caCert ?? (config.caPath ? readFileSync(config.caPath, 'utf8') : undefined);
+  return { rejectUnauthorized: true, ...(ca ? { ca } : {}) };
 }
 
 /**

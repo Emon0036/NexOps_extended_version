@@ -1,5 +1,14 @@
+import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { parseDatabaseConfig } from './database.js';
+
+/** Default local mail catcher directory: backend/storage/mail-outbox (git-ignored). */
+export const DEFAULT_MAIL_OUTBOX_DIR = fileURLToPath(
+  new URL('../../storage/mail-outbox', import.meta.url),
+);
+
+/** Default local media directory: backend/storage/media (git-ignored). */
+export const DEFAULT_MEDIA_DIR = fileURLToPath(new URL('../../storage/media', import.meta.url));
 
 const secret = z
   .string()
@@ -34,6 +43,9 @@ const envSchema = z
       .default('info'),
     // Number of reverse-proxy hops to trust for client IP resolution. 0 = trust none.
     TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(0),
+    // Header the platform's edge always overwrites with the visitor's address (Render sits behind
+    // Cloudflare). Never set it on a host that is reachable without that edge.
+    CLIENT_IP_HEADER: optionalEnv(z.enum(['cf-connecting-ip'])),
 
     // --- Authentication (Phase 03) ---
     // Independent random secrets of at least 32 bytes (43+ base64url characters).
@@ -60,6 +72,8 @@ const envSchema = z
     META_TEST_PAGE_ID: optionalEnv(z.string().regex(/^\d{1,100}$/)),
     META_TEST_PAGE_ACCESS_TOKEN: optionalEnv(z.string().min(1).max(4096)),
     CHANNEL_TOKEN_ENCRYPTION_KEY: optionalEnv(base64EncryptionKey),
+    COMMERCE_ENCRYPTION_KEY: optionalEnv(base64EncryptionKey),
+    WOO_ALLOWED_ORIGINS: optionalEnv(z.string().max(4096)),
     TOKEN_ENCRYPTION_KEY: optionalEnv(base64EncryptionKey),
 
     // --- Meta OAuth (Phase 07B) ---
@@ -89,6 +103,46 @@ const envSchema = z
     // Auto-pilot caps: automatic replies per business per UTC day, per conversation per hour.
     AI_AUTOPILOT_DAILY_LIMIT: z.coerce.number().int().min(1).max(5000).default(100),
     AI_AUTOPILOT_CONVERSATION_HOURLY_LIMIT: z.coerce.number().int().min(1).max(20).default(10),
+    // Website customer chat (Commerce E04): AI answers per business per UTC day (a share of
+    // AI_DAILY_BUSINESS_LIMIT, which still applies), customer messages per chat, and days a chat
+    // is kept after its last activity.
+    AI_STOREFRONT_DAILY_LIMIT: z.coerce.number().int().min(1).max(10000).default(100),
+    WEB_CHAT_MESSAGES_PER_SESSION: z.coerce.number().int().min(5).max(500).default(40),
+    WEB_CHAT_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+
+    // Uploaded storefront images: 'local' = files in MEDIA_LOCAL_DIR; 'database' = media_blobs,
+    // for hosts without a permanent disk (included in every database backup).
+    MEDIA_STORAGE_DRIVER: z.enum(['local', 'database']).default('local'),
+    MEDIA_LOCAL_DIR: optionalEnv(z.string().min(1).max(500)),
+    MEDIA_MAX_UPLOAD_BYTES: z.coerce
+      .number()
+      .int()
+      .min(100_000)
+      .max(10 * 1024 * 1024)
+      .default(5 * 1024 * 1024),
+
+    // Optional single-host deployment: absolute path of the built frontend (frontend/dist). When
+    // set, the API process also serves the app, with history fallback and server-rendered share
+    // metadata for public store pages (see backend/src/web/webHost.js).
+    WEB_DIST_DIR: optionalEnv(z.string().min(1).max(500)),
+
+    // Guest checkout. Tracking links stop working after this many days; each visitor IP may
+    // place this many store orders per 10 minutes.
+    ORDER_TRACKING_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(60),
+    CHECKOUT_ORDERS_PER_10_MIN: z.coerce.number().int().min(1).max(1000).default(20),
+
+    // Customer accounts (Commerce 2.2 E01C). A store sign-in lasts at most CUSTOMER_SESSION_DAYS
+    // and ends earlier after CUSTOMER_SESSION_IDLE_DAYS without use.
+    CUSTOMER_SESSION_DAYS: z.coerce.number().int().min(1).max(90).default(30),
+    CUSTOMER_SESSION_IDLE_DAYS: z.coerce.number().int().min(1).max(90).default(14),
+    // Store account registrations each visitor IP may make per hour.
+    CUSTOMER_REGISTRATIONS_PER_HOUR: z.coerce.number().int().min(1).max(1000).default(10),
+    // Account email (verification, password reset). 'outbox' writes each message as a .eml file
+    // to MAIL_OUTBOX_DIR for local development and is refused in production; 'disabled' sends
+    // nothing. Live delivery needs an approved sender and a provider transport (not built yet).
+    MAIL_TRANSPORT: optionalEnv(z.enum(['outbox', 'disabled'])),
+    MAIL_OUTBOX_DIR: optionalEnv(z.string().min(1).max(500)),
+    MAIL_FROM: optionalEnv(z.email().max(254)),
   })
   .superRefine((env, ctx) => {
     if (env.NODE_ENV === 'production' && !env.APP_ORIGIN.startsWith('https://')) {
@@ -96,6 +150,13 @@ const envSchema = z
         code: 'custom',
         path: ['APP_ORIGIN'],
         message: 'must use https in production',
+      });
+    }
+    if (env.NODE_ENV === 'production' && env.MAIL_TRANSPORT === 'outbox') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['MAIL_TRANSPORT'],
+        message: 'outbox is for local development only',
       });
     }
     if (env.JWT_ACCESS_SECRET && env.JWT_ACCESS_SECRET === env.CSRF_SECRET) {
@@ -191,6 +252,24 @@ const envSchema = z
         }
       }
     }
+    if (
+      env.NODE_ENV === 'production' &&
+      env.MEDIA_STORAGE_DRIVER === 'local' &&
+      !env.MEDIA_LOCAL_DIR
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['MEDIA_LOCAL_DIR'],
+        message: 'must point at a durable, backed-up volume in production',
+      });
+    }
+    if (env.NODE_ENV === 'production' && env.TRUST_PROXY_HOPS === 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['TRUST_PROXY_HOPS'],
+        message: 'must count the HTTPS proxies in front of the app in production',
+      });
+    }
     if (env.NODE_ENV === 'production' && env.REGISTRATION_MODE !== 'closed') {
       ctx.addIssue({
         code: 'custom',
@@ -208,9 +287,20 @@ const envSchema = z
  * @property {string} appOrigin  Exact browser origin allowed by CORS (no trailing slash).
  * @property {string} logLevel
  * @property {number} trustProxyHops
+ * @property {string} [clientIpHeader]
  * @property {Readonly<import('./database.js').DatabaseConfig>} database  App database (`DB_*`).
  * @property {Readonly<AuthConfig>} auth
+ * @property {Readonly<MediaConfig>} media
+ * @property {Readonly<CommerceConfig>} commerce
+ * @property {Readonly<{ distDir?: string }>} web
+ * @property {Readonly<{ sessionTtlSeconds: number, idleSeconds: number, registrationsPerHour: number }>} customers
+ * @property {Readonly<MailConfig>} mail
  */
+
+/** @typedef {{ transport: 'outbox' | 'disabled', outboxDir: string, from: string }} MailConfig */
+/** @typedef {{ key?: string, origins: string[], trackingTtlDays: number, checkoutOrdersPer10Min: number }} CommerceConfig */
+
+/** @typedef {{ driver: 'local' | 'database', localDir: string, maxUploadBytes: number }} MediaConfig */
 
 /**
  * @typedef {object} AuthConfig
@@ -255,6 +345,7 @@ export function loadConfig(source = process.env) {
     appOrigin: new URL(env.APP_ORIGIN).origin,
     logLevel: env.LOG_LEVEL,
     trustProxyHops: env.TRUST_PROXY_HOPS,
+    clientIpHeader: env.CLIENT_IP_HEADER,
     database: database.config,
     auth: Object.freeze({
       jwtAccessSecret: env.JWT_ACCESS_SECRET,
@@ -297,7 +388,36 @@ export function loadConfig(source = process.env) {
       userRequestsPer15Min: env.AI_USER_REQUESTS_PER_15_MIN,
       autopilotDailyLimit: env.AI_AUTOPILOT_DAILY_LIMIT,
       autopilotConversationHourlyLimit: env.AI_AUTOPILOT_CONVERSATION_HOURLY_LIMIT,
+      storefrontDailyLimit: env.AI_STOREFRONT_DAILY_LIMIT,
       configured: Boolean(env.AI_PROVIDER && env.AI_MODEL && env.GROQ_API_KEY),
+    }),
+    media: Object.freeze({
+      driver: env.MEDIA_STORAGE_DRIVER,
+      localDir: env.MEDIA_LOCAL_DIR ?? DEFAULT_MEDIA_DIR,
+      maxUploadBytes: env.MEDIA_MAX_UPLOAD_BYTES,
+    }),
+    web: Object.freeze({ distDir: env.WEB_DIST_DIR }),
+    customers: Object.freeze({
+      sessionTtlSeconds: env.CUSTOMER_SESSION_DAYS * 24 * 60 * 60,
+      idleSeconds: env.CUSTOMER_SESSION_IDLE_DAYS * 24 * 60 * 60,
+      registrationsPerHour: env.CUSTOMER_REGISTRATIONS_PER_HOUR,
+    }),
+    mail: Object.freeze({
+      // Development reads mail from the outbox; tests inject their own transport.
+      transport: env.MAIL_TRANSPORT ?? (env.NODE_ENV === 'development' ? 'outbox' : 'disabled'),
+      outboxDir: env.MAIL_OUTBOX_DIR ?? DEFAULT_MAIL_OUTBOX_DIR,
+      from: env.MAIL_FROM ?? 'no-reply@localhost',
+    }),
+    commerce: Object.freeze({
+      key: env.COMMERCE_ENCRYPTION_KEY,
+      origins: (env.WOO_ALLOWED_ORIGINS ?? '')
+        .split(',')
+        .map((x) => x.trim())
+        .filter(Boolean),
+      trackingTtlDays: env.ORDER_TRACKING_TTL_DAYS,
+      checkoutOrdersPer10Min: env.CHECKOUT_ORDERS_PER_10_MIN,
+      chatMessagesPerSession: env.WEB_CHAT_MESSAGES_PER_SESSION,
+      chatRetentionDays: env.WEB_CHAT_RETENTION_DAYS,
     }),
   });
 }

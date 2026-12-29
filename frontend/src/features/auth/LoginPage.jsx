@@ -8,7 +8,7 @@ import { describeAuthError } from './authErrors.js';
 import { FormAlert } from './FormAlert.jsx';
 import { emailError } from './validation.js';
 
-const linkClass = 'font-medium text-primary hover:underline';
+const linkClass = 'font-bold text-primary hover:underline';
 
 export default function LoginPage() {
   const { login } = useAuth();
@@ -43,10 +43,12 @@ export default function LoginPage() {
 
   return (
     <>
-      <h1 className="text-display font-semibold">Welcome back</h1>
-      <p className="mt-1.5 text-[13px] text-muted">Sign in to your NexOps account.</p>
+      <h1 className="font-head text-display font-semibold">
+        Welcome <em className="font-accent text-primary">back</em>
+      </h1>
+      <p className="mt-2 text-[15px] text-muted">Sign in to your NexOps account.</p>
 
-      <form className="mt-6 space-y-3.5" onSubmit={onSubmit} noValidate>
+      <form className="mt-7 space-y-4" onSubmit={onSubmit} noValidate>
         <FormAlert message={formError} />
         <Field label="Email" error={errors.email}>
           {(ids) => (
@@ -68,14 +70,14 @@ export default function LoginPage() {
                 autoComplete="current-password"
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
-                className="pr-9"
+                className="pr-11"
               />
               <button
                 type="button"
                 aria-label={showPassword ? 'Hide password' : 'Show password'}
                 aria-pressed={showPassword}
                 onClick={() => setShowPassword((value) => !value)}
-                className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer rounded text-muted hover:text-fg"
+                className="absolute top-1/2 right-1 grid size-9 -translate-y-1/2 cursor-pointer place-items-center rounded-full text-muted hover:text-fg"
               >
                 {showPassword ? (
                   <EyeOff className="size-4" aria-hidden="true" />
@@ -91,12 +93,17 @@ export default function LoginPage() {
             Forgot password?
           </Link>
         </div>
-        <Button type="submit" variant="primary" className="w-full" disabled={pending}>
+        <Button
+          type="submit"
+          variant="primary"
+          className="h-11 w-full text-[15px]"
+          disabled={pending}
+        >
           {pending ? 'Signing in…' : 'Sign in'}
         </Button>
       </form>
 
-      <p className="mt-6 text-center text-[13px] text-muted">
+      <p className="mt-7 border-t border-dashed border-line-strong pt-5 text-center text-[13.5px] text-muted">
         New to NexOps?{' '}
         <Link to="/register" className={linkClass}>
           Create an account

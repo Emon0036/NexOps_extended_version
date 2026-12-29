@@ -15,8 +15,10 @@ export default function ForgotPasswordPage() {
         <ChevronLeft className="size-4" aria-hidden="true" />
         Back to sign in
       </Link>
-      <h1 className="text-display font-semibold">Reset your password</h1>
-      <p className="mt-1.5 text-[13px] text-muted">
+      <h1 className="font-head text-display font-semibold">
+        Reset your <em className="font-accent text-primary">password</em>
+      </h1>
+      <p className="mt-2 text-[15px] text-muted">
         Resetting a forgotten password needs email delivery, which isn’t set up yet.
       </p>
       <PreviewNotice className="mt-5">
@@ -31,7 +33,7 @@ export default function ForgotPasswordPage() {
         <Button
           type="submit"
           variant="primary"
-          className="w-full"
+          className="h-11 w-full text-[15px]"
           unavailable="Password reset email is not set up yet"
         >
           Send reset link

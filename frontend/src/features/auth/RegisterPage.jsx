@@ -50,10 +50,12 @@ export default function RegisterPage() {
 
   return (
     <>
-      <h1 className="text-display font-semibold">Create your account</h1>
-      <p className="mt-1.5 text-[13px] text-muted">Set up your business in a few minutes.</p>
+      <h1 className="font-head text-display font-semibold">
+        Create your <em className="font-accent text-primary">account</em>
+      </h1>
+      <p className="mt-2 text-[15px] text-muted">Set up your business in a few minutes.</p>
 
-      <form className="mt-6 space-y-3.5" onSubmit={onSubmit} noValidate>
+      <form className="mt-7 space-y-4" onSubmit={onSubmit} noValidate>
         <FormAlert message={formError} />
         <Field label="Full name" error={errors.name}>
           {(ids) => (
@@ -102,15 +104,20 @@ export default function RegisterPage() {
             <p className="mt-1 text-xs text-muted">Strength: {strengthLabels[strength]}</p>
           )}
         </div>
-        <Button type="submit" variant="primary" className="w-full" disabled={pending}>
+        <Button
+          type="submit"
+          variant="primary"
+          className="h-11 w-full text-[15px]"
+          disabled={pending}
+        >
           {pending ? 'Creating account…' : 'Create account'}
           <ArrowRight aria-hidden="true" />
         </Button>
       </form>
 
-      <p className="mt-6 text-center text-[13px] text-muted">
+      <p className="mt-7 border-t border-dashed border-line-strong pt-5 text-center text-[13.5px] text-muted">
         Already have an account?{' '}
-        <Link to="/login" className="font-medium text-primary hover:underline">
+        <Link to="/login" className="font-bold text-primary hover:underline">
           Sign in
         </Link>
       </p>

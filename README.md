@@ -39,6 +39,8 @@ Playwright needs a browser the first time: `npx playwright install chromium`. If
 
 Open http://localhost:5173 after `npm run dev` and create an account. Create a business or accept a pending invitation on Your businesses. Switch workspaces from the sidebar. Operational modules awaiting implementation show labelled sample data.
 
+To put the site online (Render and Aiven), see [docs/DEPLOY.md](docs/DEPLOY.md).
+
 ## Repository layout
 
 ```

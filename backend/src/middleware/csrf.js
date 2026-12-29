@@ -9,7 +9,11 @@ const KEY_PATTERN = /^[A-Za-z0-9_-]{43}$/;
  * Paths exempt from Origin and CSRF checks because they are not browser requests and carry
  * their own authentication (the Meta route validates its HMAC signature).
  */
-export const CSRF_EXEMPT_PATHS = Object.freeze(['/v1/webhooks/meta']);
+export const CSRF_EXEMPT_PATHS = Object.freeze([
+  '/v1/webhooks/meta',
+  '/v1/external/orders',
+  '/v1/webhooks/woocommerce',
+]);
 
 /** The CSRF token for a key: HMAC-SHA256(CSRF_SECRET, key). */
 export function csrfTokenFor(auth, key) {

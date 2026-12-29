@@ -11,9 +11,11 @@
     "test:watch": "vitest",
     "test:db": "vitest run --config vitest.db.config.js",
     "db:migrate": "node scripts/migrate.js",
+    "db:rehearse": "node scripts/rehearseUpgrade.js",
     "messenger:connect": "node scripts/connectMessenger.js",
     "ai:models": "node scripts/aiCheck.js models",
-    "ai:smoke": "node scripts/aiCheck.js smoke"
+    "ai:smoke": "node scripts/aiCheck.js smoke",
+    "demo:seed": "node scripts/demoSeed.js"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",

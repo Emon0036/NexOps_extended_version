@@ -12,7 +12,7 @@ const avatarSizes = {
 };
 
 /** Initials avatar tinted by a hue. Decorative: the person's name is always shown next to it. */
-export function Avatar({ name, hue = 238, size = 'md', className }) {
+export function Avatar({ name, hue = 22, size = 'md', className }) {
   return (
     <span
       className={cn(
@@ -20,7 +20,7 @@ export function Avatar({ name, hue = 238, size = 'md', className }) {
         avatarSizes[size],
         className,
       )}
-      style={{ background: `hsl(${hue} 70% 94%)`, color: `hsl(${hue} 45% 30%)` }}
+      style={{ background: `hsl(${hue} 55% 89%)`, color: `hsl(${hue} 55% 27%)` }}
       aria-hidden="true"
     >
       {initials(name)}
@@ -101,21 +101,19 @@ export function Trend({ value, invert = false }) {
 /** KPI tile from the design: label, value, optional trend, footnote and sparkline. */
 export function Stat({ label, value, icon, trend, invert, foot, spark }) {
   return (
-    <Card className="relative overflow-hidden p-4">
+    <Card className="relative overflow-hidden p-5">
       <div className="flex items-center justify-between">
-        <span className="text-xs font-medium text-muted">{label}</span>
+        <span className="text-[13px] font-bold text-muted">{label}</span>
         {icon && (
           <span
-            className="grid size-7 place-items-center rounded-md bg-surface-2 text-muted [&_svg]:size-3.5"
+            className="grid size-9 place-items-center rounded-full border border-dashed border-primary/60 text-primary [&_svg]:size-4"
             aria-hidden="true"
           >
             {icon}
           </span>
         )}
       </div>
-      <div className="tabular mt-2.5 text-[22px] leading-7 font-semibold tracking-tight">
-        {value}
-      </div>
+      <div className="tabular mt-2 font-head text-[28px] leading-9 font-semibold">{value}</div>
       <div className="mt-1.5 flex items-end justify-between gap-2">
         <div className="flex items-center gap-1.5 text-xs text-muted">
           {trend !== undefined && <Trend value={trend} invert={invert} />}

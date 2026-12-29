@@ -19,7 +19,7 @@ export function Modal({ open, onClose, title, desc, footer, size = 'md', childre
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-6">
       <div
-        className="absolute inset-0 animate-fade-in bg-overlay backdrop-blur-[2px]"
+        className="absolute inset-0 animate-fade-in bg-overlay"
         onClick={onClose}
         aria-hidden="true"
       />
@@ -31,13 +31,13 @@ export function Modal({ open, onClose, title, desc, footer, size = 'md', childre
         aria-describedby={desc ? descId : undefined}
         tabIndex={-1}
         className={cn(
-          'relative flex max-h-[92vh] w-full animate-pop-in flex-col overflow-hidden rounded-t-2xl border border-line bg-surface shadow-pop outline-none sm:rounded-card',
+          'relative flex max-h-[92vh] w-full animate-pop-in flex-col overflow-hidden rounded-t-3xl border-[1.5px] border-edge bg-surface shadow-pop outline-none sm:rounded-card',
           modalSizes[size],
         )}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-line px-5 py-4">
+        <div className="flex items-start justify-between gap-4 border-b border-dashed border-line-strong px-5 py-4">
           <div>
-            <h2 id={titleId} className="text-[15px] font-semibold tracking-tight">
+            <h2 id={titleId} className="font-head text-xl leading-snug font-semibold">
               {title}
             </h2>
             {desc && (
@@ -58,7 +58,7 @@ export function Modal({ open, onClose, title, desc, footer, size = 'md', childre
         </div>
         <div className="flex-1 overflow-y-auto px-5 py-4">{children}</div>
         {footer && (
-          <div className="flex items-center justify-end gap-2 border-t border-line bg-surface-2/40 px-5 py-3">
+          <div className="flex items-center justify-end gap-2 border-t border-line bg-surface-2/60 px-5 py-3">
             {footer}
           </div>
         )}
@@ -91,8 +91,8 @@ export function Drawer({ open, onClose, title, side = 'right', className, childr
         className={cn(
           'absolute inset-y-0 flex w-full flex-col bg-surface shadow-pop outline-none',
           side === 'left'
-            ? 'left-0 animate-pop-in border-r border-line'
-            : 'right-0 animate-slide-in border-l border-line',
+            ? 'left-0 animate-pop-in border-r-[1.5px] border-edge'
+            : 'right-0 animate-slide-in border-l-[1.5px] border-edge',
           className,
         )}
       >

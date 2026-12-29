@@ -45,3 +45,7 @@ export function aiErrorMessage(error) {
   if (error?.status === 0) return 'The AI request timed out. Reply yourself or try again.';
   return 'AI is unavailable right now. Reply yourself or try again.';
 }
+
+export const dailyReport = (id, signal) => apiRequest(root(id) + '/copilot', { signal });
+export const askCopilot = (id, body) =>
+  apiRequest(root(id) + '/copilot', { method: 'POST', body, timeoutMs: GENERATION_TIMEOUT_MS });

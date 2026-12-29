@@ -1,4 +1,4 @@
-import { PenLine } from 'lucide-react';
+import { PenLine, Plug, Store } from 'lucide-react';
 import { capitalize } from '../lib/format.js';
 import { Badge } from './Badge.jsx';
 import { MessengerMark } from './brand.jsx';
@@ -52,16 +52,20 @@ export function StockBadge({ stock, lowAt }) {
   return <Badge tone="success">In stock</Badge>;
 }
 
-/** Order source: Messenger (sample conversations) or manual entry. */
+const SOURCES = {
+  messenger: [MessengerMark, 'Messenger'],
+  storefront: [Store, 'Storefront'],
+  external: [Plug, 'External'],
+  manual: [PenLine, 'Manual'],
+};
+
+/** Where an order came from: the storefront, an external store, Messenger or manual entry. */
 export function SourceLabel({ source }) {
+  const [Icon, label] = SOURCES[source] ?? SOURCES.manual;
   return (
     <span className="flex items-center gap-1.5 text-muted">
-      {source === 'messenger' ? (
-        <MessengerMark className="size-3.5" />
-      ) : (
-        <PenLine className="size-3.5" aria-hidden="true" />
-      )}
-      {source === 'messenger' ? 'Messenger' : 'Manual'}
+      <Icon className="size-3.5" aria-hidden="true" />
+      {label}
     </span>
   );
 }

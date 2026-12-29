@@ -1,3 +1,4 @@
+import { ExternalStores } from './ExternalStores.jsx';
 import { Bot } from 'lucide-react';
 import { Link } from 'react-router';
 import { useBusiness } from '../../app/businessContext.js';
@@ -7,6 +8,7 @@ import { InstagramMark, MessengerMark, ProviderTile } from '../../shared/ui/bran
 import { Button } from '../../shared/ui/Button.jsx';
 import { Card, PageHeader } from '../../shared/ui/Card.jsx';
 import { PreviewNotice } from '../../shared/ui/states.jsx';
+import { getAiSettings } from '../ai/aiApi.js';
 import { getChannels } from '../inbox/messengerApi.js';
 import { useConnectFacebook } from './useConnectFacebook.js';
 
@@ -14,7 +16,7 @@ const GROUPS = [
   {
     title: 'Messaging',
     items: [
-      { name: 'Facebook Messenger', live: true },
+      { name: 'Facebook Messenger', live: 'messenger' },
       {
         name: 'Instagram Direct',
         desc: 'Instagram messages in the same inbox.',
@@ -31,21 +33,7 @@ const GROUPS = [
   },
   {
     title: 'AI',
-    items: [
-      {
-        name: 'Qwen AI',
-        desc: 'Reply suggestions and business questions. Every reply needs human approval.',
-        icon: (
-          <span
-            className="grid size-10 place-items-center rounded-[10px] bg-primary-subtle text-primary"
-            aria-hidden="true"
-          >
-            <Bot className="size-5" />
-          </span>
-        ),
-        status: 'not-configured',
-      },
-    ],
+    items: [{ name: 'AI assistant', live: 'ai' }],
   },
   {
     title: 'Payments & delivery',
@@ -85,7 +73,6 @@ const GROUPS = [
 ];
 
 const STATUS = {
-  'not-configured': ['Not configured', 'The AI provider is set up in a later phase'],
   deferred: ['Deferred', 'Planned after the MVP'],
 };
 
@@ -118,7 +105,7 @@ function MessengerCard() {
         <MessengerMark className="size-10" />
         {badge}
       </div>
-      <h3 className="mt-3 text-[14px] font-semibold">Facebook Messenger</h3>
+      <h3 className="mt-3 text-[14.5px] font-bold">Facebook Messenger</h3>
       <p className="mt-1 flex-1 text-xs text-muted">
         {connected.length > 0
           ? connected
@@ -166,30 +153,79 @@ function MessengerCard() {
   );
 }
 
+/** The AI provider's real state, from the server configuration (never from fixtures). */
+function AiCard() {
+  const { business } = useBusiness();
+  const ai = useResource(`integrations:ai:${business.id}`, (signal) =>
+    getAiSettings(business.id, signal),
+  );
+  const provider = ai.status === 'ready' ? ai.data.provider : null;
+  let badge = <Badge>Checking…</Badge>;
+  if (ai.status === 'error') badge = <Badge tone="danger">Status unavailable</Badge>;
+  else if (provider?.available)
+    badge = (
+      <Badge tone="success" dot>
+        Ready
+      </Badge>
+    );
+  else if (provider) badge = <Badge>Not configured</Badge>;
+
+  return (
+    <Card className="flex h-full flex-col p-4">
+      <div className="flex items-start justify-between gap-3">
+        <span
+          className="grid size-10 place-items-center rounded-[10px] bg-primary-subtle text-primary"
+          aria-hidden="true"
+        >
+          <Bot className="size-5" />
+        </span>
+        {badge}
+      </div>
+      <h3 className="mt-3 text-[14.5px] font-bold">AI assistant</h3>
+      <p className="mt-1 flex-1 text-xs text-muted">
+        {provider?.available
+          ? `Runs on ${provider.name}. Reply suggestions and store chat answers; Messenger replies need human approval unless auto-pilot is on.`
+          : 'Reply suggestions and store chat answers. The server administrator adds an AI provider key to turn it on.'}
+      </p>
+      <div className="mt-4">
+        <Link
+          to={`/app/${business.id}/ai`}
+          className="inline-flex h-8 items-center text-[13px] font-medium text-primary hover:underline"
+        >
+          Open AI settings
+        </Link>
+      </div>
+    </Card>
+  );
+}
+
 export default function IntegrationsPage() {
+  const { business } = useBusiness();
   return (
     <>
       <PageHeader
         title="Integrations"
         desc="Connect the channels and services this business uses."
       />
+      <ExternalStores key={business.id} businessId={business.id} />
       <PreviewNotice className="mb-6">
-        Facebook Messenger connects through Facebook login. The AI provider is planned for an
-        upcoming phase; the others are deferred until after the MVP.
+        Messenger connects through Facebook login. Shopify is not connected. Payment and delivery
+        connections are not active: orders are cash on delivery, and staff record payments.
       </PreviewNotice>
       <div className="space-y-8">
         {GROUPS.map((group) => (
           <section key={group.title} aria-labelledby={`group-${group.title}`}>
-            <h2 id={`group-${group.title}`} className="mb-3 text-sm font-semibold">
+            <h2
+              id={`group-${group.title}`}
+              className="mb-3 font-head text-[17px] leading-snug font-semibold"
+            >
               {group.title}
             </h2>
             <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
               {group.items.map((item) => {
                 if (item.live) {
                   return (
-                    <li key={item.name}>
-                      <MessengerCard />
-                    </li>
+                    <li key={item.name}>{item.live === 'ai' ? <AiCard /> : <MessengerCard />}</li>
                   );
                 }
                 const [label, reason] = STATUS[item.status];
@@ -200,7 +236,7 @@ export default function IntegrationsPage() {
                         {item.icon}
                         <Badge>{label}</Badge>
                       </div>
-                      <h3 className="mt-3 text-[14px] font-semibold">{item.name}</h3>
+                      <h3 className="mt-3 text-[14.5px] font-bold">{item.name}</h3>
                       <p className="mt-1 flex-1 text-xs text-muted">{item.desc}</p>
                       <div className="mt-4">
                         <Button size="sm" unavailable={reason} aria-label={`Connect ${item.name}`}>

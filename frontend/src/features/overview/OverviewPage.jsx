@@ -162,7 +162,11 @@ export default function OverviewPage() {
   return (
     <>
       <PageHeader
-        title={`${greeting()}, ${firstName}`}
+        title={
+          <>
+            {greeting()}, <em className="font-accent text-primary">{firstName}</em>
+          </>
+        }
         desc={`Here’s what’s happening across ${business.name}.`}
       />
       {overview.status === 'loading' && (

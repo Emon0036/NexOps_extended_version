@@ -23,7 +23,12 @@
     "test:e2e": "playwright test",
     "build": "npm run build -w frontend",
     "test:db": "npm run test:db -w backend",
-    "db:migrate": "npm run db:migrate -w backend --"
+    "db:migrate": "npm run db:migrate -w backend --",
+    "cloud:status": "node backend/scripts/cloud.js status",
+    "cloud:copy": "node backend/scripts/cloud.js copy",
+    "cloud:backup": "node backend/scripts/cloud.js backup",
+    "cloud:restore": "node backend/scripts/cloud.js restore",
+    "deploy:check": "node scripts/deployCheck.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

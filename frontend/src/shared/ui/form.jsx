@@ -3,7 +3,7 @@ import { useId } from 'react';
 import { cn } from '../lib/cn.js';
 
 const control =
-  'h-9 w-full rounded-ui border border-line bg-surface px-3 text-[13px] text-fg placeholder:text-subtle transition-[border,box-shadow] outline-none focus:border-primary focus:ring-3 focus:ring-primary/15 disabled:cursor-not-allowed disabled:opacity-60';
+  'h-10 w-full rounded-ui border-[1.5px] border-line-strong bg-surface px-3.5 text-[13.5px] text-fg placeholder:text-subtle transition-[border,box-shadow] outline-none focus:border-primary focus:ring-3 focus:ring-primary/15 disabled:cursor-not-allowed disabled:opacity-60';
 
 export function Input({ className, invalid = false, ...rest }) {
   return (
@@ -40,12 +40,17 @@ export function Select({ className, children, invalid = false, ...rest }) {
       <select
         {...rest}
         aria-invalid={invalid || undefined}
-        className={cn(control, 'cursor-pointer appearance-none pr-8', invalid && 'border-danger')}
+        className={cn(
+          control,
+          'ui-select cursor-pointer pr-10 font-semibold',
+          invalid && 'border-danger',
+        )}
       >
         {children}
       </select>
       <ChevronDown
-        className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-muted"
+        className="pointer-events-none absolute top-1/2 right-2 size-6 -translate-y-1/2 rounded-full bg-primary-subtle p-1 text-primary"
+        strokeWidth={2.6}
         aria-hidden="true"
       />
     </div>
@@ -63,7 +68,7 @@ export function Field({ label, hint, error, optional = false, className, childre
   const message = error || hint;
   return (
     <div className={cn('flex flex-col gap-1.5', className)}>
-      <label htmlFor={id} className="text-[12.5px] font-medium">
+      <label htmlFor={id} className="text-[13px] font-bold">
         {label}
         {optional && <span className="ml-1 font-normal text-muted">(optional)</span>}
       </label>
@@ -110,7 +115,7 @@ export function SearchInput({ value, onChange, label, placeholder, className }) 
   return (
     <div className={cn('relative', className)}>
       <Search
-        className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-subtle"
+        className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-subtle"
         aria-hidden="true"
       />
       <Input
@@ -119,7 +124,7 @@ export function SearchInput({ value, onChange, label, placeholder, className }) 
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
         aria-label={label ?? placeholder}
-        className="pl-8"
+        className="rounded-full pl-10"
       />
     </div>
   );

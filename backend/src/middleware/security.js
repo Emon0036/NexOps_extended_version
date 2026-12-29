@@ -45,12 +45,13 @@ export function corsPolicy(config) {
 /**
  * Baseline per-IP rate limit for the whole API. Stricter per-route limits
  * (login, password reset) are added with their features.
- * @param {{ windowMs?: number, limit?: number }} [options]
+ * @param {{ windowMs?: number, limit?: number, skip?: (req: import('express').Request) => boolean }} [options]
  */
-export function apiRateLimit({ windowMs = 60_000, limit = 300 } = {}) {
+export function apiRateLimit({ windowMs = 60_000, limit = 300, skip } = {}) {
   return rateLimit({
     windowMs,
     limit,
+    ...(skip ? { skip } : {}),
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     handler(req, res, next) {

@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
 
 // End-to-end tests. Starts both dev servers (reusing ones already running locally) against the
@@ -10,6 +11,10 @@ if (existsSync('backend/.env')) process.loadEnvFile('backend/.env');
 
 export const SHOP_STATE = 'test-results/.auth/business-id.txt';
 export const AUTH_STATE = 'test-results/.auth/user.json';
+/** A second owner: the first one is at the hourly business-creation limit. */
+export const SECOND_OWNER_STATE = 'test-results/.auth/second-owner.json';
+/** Account emails written by the e2e backend (MAIL_TRANSPORT=outbox). */
+export const E2E_MAIL_DIR = resolve('test-results/e2e-mail');
 
 // PLAYWRIGHT_CHANNEL=msedge (or chrome) runs against an installed, signed browser instead of
 // the downloaded Chromium, for machines whose application-control policy blocks the download.
@@ -73,6 +78,13 @@ export default defineConfig({
         CSRF_SECRET: 'e2e-only-csrf-key-0123456789-abcdefghijklmnopqrstuvw',
         BCRYPT_COST: '4',
         REGISTRATION_MODE: 'open',
+        // Never reach a real AI provider from the browser suite, even if backend/.env has a key.
+        AI_PROVIDER: '',
+        COMMERCE_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'),
+        WOO_ALLOWED_ORIGINS: '',
+        // Account email goes to a local outbox the specs read (no provider, synthetic accounts).
+        MAIL_TRANSPORT: 'outbox',
+        MAIL_OUTBOX_DIR: E2E_MAIL_DIR,
       },
     },
     {

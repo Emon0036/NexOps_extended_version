@@ -1,7 +1,8 @@
+import { useSearchParams, Link } from 'react-router';
 import { Boxes, PackageCheck, Warehouse } from 'lucide-react';
 import { useState } from 'react';
 import { useBusiness } from '../../app/businessContext.js';
-import { adjustStock, listInventory } from '../operations/operationsApi.js';
+import { adjustStock, listMovements, listInventory } from '../operations/operationsApi.js';
 import { useResource } from '../../shared/lib/useResource.js';
 import { formatNumber } from '../../shared/lib/format.js';
 import { Button } from '../../shared/ui/Button.jsx';
@@ -12,9 +13,62 @@ import { StockBadge } from '../../shared/ui/statusBadges.jsx';
 import { td, th, tr } from '../../shared/ui/table.js';
 import { InventoryAlerts } from './InventoryAlerts.jsx';
 
+function MovementHistory({ id, from, to }) {
+  const [page, setPage] = useState(1);
+  const resource = useResource(['movements', id, from, to, page].join(':'), (s) =>
+    listMovements(id, s, { from, to, page }),
+  );
+  return (
+    <Card className="mb-4 space-y-3 p-4 text-sm">
+      <h2 className="font-head text-[17px] leading-snug font-semibold">Stock movements</h2>
+      <p>
+        {from} – {to} · Asia/Dhaka ·{' '}
+        <Link className="text-primary" to="?">
+          Clear filter
+        </Link>
+      </p>
+      {resource.status === 'loading' && <Skeleton className="h-24" />}
+      {resource.status === 'error' && <Button onClick={resource.reload}>Retry movements</Button>}
+      {resource.data?.total === 0 && <p>No movements in this period.</p>}
+      {resource.data?.items.map((row) => (
+        <div key={row.id} className="flex justify-between gap-3 border-t border-line pt-2">
+          <span className="wrap-anywhere">
+            {row.name} · {row.sku}
+            <br />
+            <span className="text-xs text-muted">
+              {new Date(row.createdAt).toLocaleString('en-GB', { timeZone: 'Asia/Dhaka' })}
+            </span>
+          </span>
+          <strong>
+            {row.delta > 0 ? '+' : ''}
+            {row.delta}
+          </strong>
+        </div>
+      ))}
+      {resource.data?.total > resource.data?.pageSize && (
+        <div className="flex gap-2">
+          <Button disabled={page === 1} onClick={() => setPage(page - 1)}>
+            Previous
+          </Button>
+          <Button
+            disabled={page * resource.data.pageSize >= resource.data.total}
+            onClick={() => setPage(page + 1)}
+          >
+            Next
+          </Button>
+        </div>
+      )}
+    </Card>
+  );
+}
 export default function InventoryPage() {
   const { business, role } = useBusiness();
-  const resource = useResource(`inventory:${business.id}`, (s) => listInventory(business.id, s));
+  const [params] = useSearchParams();
+  const { from, to } = Object.fromEntries(params);
+  const alerts = params.get('status') === 'alerts';
+  const resource = useResource('inventory:' + business.id + ':' + alerts, (s) =>
+    listInventory(business.id, s, alerts),
+  );
   const [adjusting, setAdjusting] = useState(null);
   const [alertsVersion, setAlertsVersion] = useState(0);
   const [delta, setDelta] = useState('');
@@ -38,6 +92,22 @@ export default function InventoryPage() {
   return (
     <>
       <PageHeader title="Inventory" desc="Stock levels and audited adjustments." />
+      {from && to && (
+        <MovementHistory
+          key={[business.id, from, to, alertsVersion].join(':')}
+          id={business.id}
+          from={from}
+          to={to}
+        />
+      )}
+      {alerts && (
+        <p className="mb-3 text-sm">
+          Low and out of stock ·{' '}
+          <Link className="text-primary" to="?">
+            Clear filter
+          </Link>
+        </p>
+      )}
       <InventoryAlerts businessId={business.id} version={alertsVersion} className="mb-4" />
       {resource.status === 'loading' && (
         <Card>
@@ -84,9 +154,15 @@ export default function InventoryPage() {
                   maxLength={160}
                   className="min-w-0 flex-1 rounded-ui border border-line px-3 py-2"
                   placeholder="Reason"
+                  list="adjustment-reasons"
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
                 />
+                <datalist id="adjustment-reasons">
+                  <option value="Damaged or faulty" />
+                  <option value="New stock received" />
+                  <option value="Counted again" />
+                </datalist>
                 <Button type="submit">Apply</Button>
                 <Button type="button" variant="secondary" onClick={() => setAdjusting(null)}>
                   Cancel

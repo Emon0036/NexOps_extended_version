@@ -1,3 +1,5 @@
+import { grantIsEffective, linkIsEffective } from '../storefront/listingRules.js';
+
 /**
  * AI data access. Every query is scoped by business_id from the verified membership.
  */
@@ -36,7 +38,15 @@ export async function saveSettings(conn, businessId, userId, settings) {
   );
 }
 
-const KNOWLEDGE_COLUMNS = 'id, kind, title, body, active, updated_at';
+const KNOWLEDGE_COLUMNS = 'id, kind, title, body, active, channel_id, updated_at';
+
+export async function channelExists(db, businessId, channelId) {
+  const [rows] = await db.execute('SELECT 1 FROM channels WHERE business_id=? AND id=?', [
+    businessId,
+    channelId,
+  ]);
+  return rows.length > 0;
+}
 
 export async function listKnowledge(db, businessId) {
   const [rows] = await db.execute(
@@ -56,9 +66,18 @@ export async function countKnowledge(conn, businessId) {
 
 export async function insertKnowledge(conn, businessId, userId, entry) {
   const [result] = await conn.execute(
-    `INSERT INTO ai_knowledge (business_id, kind, title, body, active, created_by_user_id)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-    [businessId, entry.kind, entry.title, entry.body, entry.active, userId],
+    `INSERT INTO ai_knowledge
+       (business_id, kind, title, body, active, channel_id, created_by_user_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [
+      businessId,
+      entry.kind,
+      entry.title,
+      entry.body,
+      entry.active,
+      entry.channelId ?? null,
+      userId,
+    ],
   );
   return String(result.insertId);
 }
@@ -73,8 +92,9 @@ export async function findKnowledge(db, businessId, id) {
 
 export async function updateKnowledge(db, businessId, id, entry) {
   const [result] = await db.execute(
-    `UPDATE ai_knowledge SET kind=?, title=?, body=?, active=? WHERE business_id=? AND id=?`,
-    [entry.kind, entry.title, entry.body, entry.active, businessId, id],
+    `UPDATE ai_knowledge SET kind=?, title=?, body=?, active=?, channel_id=?
+      WHERE business_id=? AND id=?`,
+    [entry.kind, entry.title, entry.body, entry.active, entry.channelId ?? null, businessId, id],
   );
   return result.affectedRows > 0;
 }
@@ -94,30 +114,81 @@ export async function businessProfile(db, businessId) {
   return rows[0] ?? null;
 }
 
-export async function activeKnowledge(db, businessId, limit) {
+/** Shared entries, plus those of one Page when its conversation is being answered. */
+export async function activeKnowledge(db, businessId, limit, channelId = null) {
   const [rows] = await db.execute(
     `SELECT id, kind, title, body FROM ai_knowledge
-      WHERE business_id=? AND active=TRUE ORDER BY kind DESC, id LIMIT ?`,
-    [businessId, String(limit)],
+      WHERE business_id=? AND active=TRUE AND (channel_id IS NULL OR channel_id=?)
+      ORDER BY kind DESC, id LIMIT ?`,
+    [businessId, channelId, String(limit)],
   );
   return rows;
 }
 
+/**
+ * The selling store a Page promotes right now, or null. The link is checked at use: same owner on
+ * both businesses, Page connected, verification not expired, store published.
+ */
+export async function promotedStore(db, businessId, channelId) {
+  const [rows] = await db.execute(
+    `SELECT k.store_business_id, k.ref_slug, k.ai_whole_store,
+            k.default_collection_id, s.slug, b.currency
+       FROM store_page_links k
+       JOIN storefronts s ON s.business_id = k.store_business_id AND s.status = 'published'
+       JOIN businesses b ON b.id = k.store_business_id AND b.status = 'active'
+      WHERE k.channel_business_id = ? AND k.active_channel_id = ? AND ${linkIsEffective('k')}`,
+    [businessId, channelId],
+  );
+  return rows[0] ?? null;
+}
+
+/**
+ * Visible collections of a store that have something a shopper can buy now. With `onlyId` just
+ * that collection, or none when it is hidden or empty.
+ */
+export async function linkableCollections(db, storeBusinessId, { onlyId } = {}) {
+  const [rows] = await db.execute(
+    `SELECT c.slug, c.name FROM collections c
+      WHERE c.business_id = ? AND c.visible = TRUE${onlyId ? ' AND c.id = ?' : ''} AND EXISTS (
+        SELECT 1 FROM collection_listings cl
+          JOIN store_listings l ON l.store_business_id = cl.business_id AND l.id = cl.listing_id
+          JOIN products p ON p.business_id = l.source_business_id AND p.id = l.product_id
+         WHERE cl.business_id = c.business_id AND cl.collection_id = c.id
+           AND p.status = 'active' AND p.stock_qty > 0
+           AND ((l.source_business_id = l.store_business_id AND p.storefront_visible = TRUE)
+                OR (l.published = TRUE AND ${grantIsEffective('l')})))
+      ORDER BY c.position, c.name, c.id LIMIT 10`,
+    onlyId ? [storeBusinessId, onlyId] : [storeBusinessId],
+  );
+  return rows;
+}
+
+/** The published store address, or null: product links are offered only for a live store. */
+export async function publishedStoreSlug(db, businessId) {
+  const [rows] = await db.execute(
+    `SELECT s.slug FROM storefronts s JOIN businesses b ON b.id=s.business_id AND b.status='active'
+      WHERE s.business_id=? AND s.status='published'`,
+    [businessId],
+  );
+  return rows[0]?.slug ?? null;
+}
+
 export async function activeProducts(db, businessId, limit) {
   const [rows] = await db.execute(
-    `SELECT id, name, sku, category, price, stock_qty, low_stock_at FROM products
+    `SELECT id, name, sku, category, price, stock_qty, low_stock_at, slug, storefront_visible FROM products
       WHERE business_id=? AND status='active' ORDER BY name, id LIMIT ?`,
     [businessId, String(limit)],
   );
   return rows;
 }
 
-export async function conversationExists(db, businessId, conversationId) {
-  const [rows] = await db.execute('SELECT id FROM conversations WHERE business_id=? AND id=?', [
-    businessId,
-    conversationId,
-  ]);
-  return rows.length > 0;
+/** The Page (channel) a conversation belongs to, or null when it is not this business's. */
+export async function conversationChannel(db, businessId, conversationId) {
+  const [rows] = await db.execute(
+    'SELECT channel_id FROM conversations WHERE business_id=? AND id=?',
+    [businessId, conversationId],
+  );
+  return rows[0] ? String(rows[0].channel_id) : null;
 }
 
 export async function recentMessages(db, businessId, conversationId, limit) {
@@ -241,7 +312,7 @@ export async function inventoryAlertProducts(db, businessId, limit) {
 
 export async function recentStockMovements(db, businessId, limit, days) {
   const [rows] = await db.execute(
-    `SELECT m.product_id, p.name, m.delta_qty, m.reason, m.created_at
+    `SELECT m.product_id, p.name, m.delta_qty, m.created_at
        FROM inventory_movements m
        JOIN products p ON p.id=m.product_id AND p.business_id=m.business_id
       WHERE m.business_id=? AND m.created_at >= UTC_TIMESTAMP(3) - INTERVAL ? DAY
@@ -249,4 +320,34 @@ export async function recentStockMovements(db, businessId, limit, days) {
     [businessId, String(days), String(limit)],
   );
   return rows;
+}
+
+// --- Atomic daily quota (Commerce E04). ---
+
+/**
+ * Reserves one unit of a business's daily AI budget, atomically: the conditional UPDATE only
+ * succeeds while used < limit, so parallel callers can never exceed it. The first reservation of
+ * a day seeds the counter from that day's usage rows, so calls made before this counter existed
+ * still count. A reservation is spent whatever the outcome, like a usage row.
+ * @param {import('mysql2/promise').Pool | import('mysql2/promise').PoolConnection} db
+ * @param {{ businessId: string, day: string, since: Date, scope: 'all'|'storefront', limit: number }} input
+ * @returns {Promise<boolean>} false when the limit is reached
+ */
+export async function reserveQuota(db, { businessId, day, since, scope, limit }) {
+  const take = async () => {
+    const [result] = await db.execute(
+      `UPDATE ai_quota_days SET used=used+1
+        WHERE business_id=? AND day=? AND scope=? AND used<?`,
+      [businessId, day, scope, limit],
+    );
+    return result.affectedRows === 1;
+  };
+  if (await take()) return true;
+  await db.execute(
+    `INSERT IGNORE INTO ai_quota_days (business_id, day, scope, used)
+     SELECT ?, ?, ?, COUNT(*) FROM ai_usage
+      WHERE business_id=? AND created_at>=?${scope === 'storefront' ? " AND kind='storefront'" : ''}`,
+    [businessId, day, scope, businessId, since],
+  );
+  return take();
 }

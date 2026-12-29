@@ -107,6 +107,30 @@ describe('CSRF and session refresh', () => {
     ]);
   });
 
+  it('never refreshes the staff session for a store shopper 401', async () => {
+    const fetchSpy = routeFetch({
+      'GET /auth/csrf': [200, { csrfToken: 'tok' }],
+      'POST /storefronts/elora/account/login': [
+        401,
+        { error: { code: 'INVALID_CREDENTIALS', message: 'Email or password is incorrect.' } },
+      ],
+      'GET /storefronts/elora/account/addresses': [
+        401,
+        { error: { code: 'CUSTOMER_UNAUTHENTICATED', message: 'Sign in.' } },
+      ],
+    });
+    const expired = vi.fn();
+    onSessionExpired(expired);
+    await expect(
+      apiRequest('/storefronts/elora/account/login', { method: 'POST', body: {} }),
+    ).rejects.toMatchObject({ status: 401, code: 'INVALID_CREDENTIALS' });
+    await expect(apiRequest('/storefronts/elora/account/addresses')).rejects.toMatchObject({
+      code: 'CUSTOMER_UNAUTHENTICATED',
+    });
+    expect(fetchSpy.mock.calls.some(([url]) => url === '/api/v1/auth/refresh')).toBe(false);
+    expect(expired).not.toHaveBeenCalled();
+  });
+
   it('shares one refresh between concurrent 401s', async () => {
     const fetchSpy = routeFetch({
       'GET /a': [unauthenticated, unauthenticated, [200, { ok: 'a' }]],

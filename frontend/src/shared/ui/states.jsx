@@ -6,12 +6,12 @@ export function EmptyState({ icon, title, body, action, headingLevel = 'h2' }) {
   return (
     <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
       <div
-        className="mb-3 grid size-11 place-items-center rounded-xl border border-line bg-surface-2 text-muted [&_svg]:size-5"
+        className="mb-3 grid size-14 -rotate-3 place-items-center rounded-full border-[1.5px] border-dashed border-line-strong bg-surface-2 text-primary [&_svg]:size-5"
         aria-hidden="true"
       >
         {icon}
       </div>
-      <Heading className="text-sm font-semibold">{title}</Heading>
+      <Heading className="font-head text-[17px] leading-snug font-semibold">{title}</Heading>
       {body && <p className="mt-1 max-w-xs text-[13px] text-muted">{body}</p>}
       {action && <div className="mt-4">{action}</div>}
     </div>
@@ -22,12 +22,12 @@ export function ErrorState({ title = 'Something went wrong', body, action }) {
   return (
     <div role="alert" className="flex flex-col items-center justify-center px-6 py-14 text-center">
       <div
-        className="mb-3 grid size-11 place-items-center rounded-xl bg-danger-subtle text-danger"
+        className="mb-3 grid size-14 -rotate-3 place-items-center rounded-full border-[1.5px] border-dashed border-danger/50 bg-danger-subtle text-danger"
         aria-hidden="true"
       >
         <AlertTriangle className="size-5" />
       </div>
-      <h2 className="text-sm font-semibold">{title}</h2>
+      <h2 className="font-head text-[17px] leading-snug font-semibold">{title}</h2>
       {body && <p className="mt-1 max-w-sm text-[13px] text-muted">{body}</p>}
       {action && <div className="mt-4">{action}</div>}
     </div>

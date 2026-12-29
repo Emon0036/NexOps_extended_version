@@ -10,6 +10,7 @@ import { PreviewNotice } from '../../shared/ui/states.jsx';
 import { Tabs } from '../../shared/ui/Tabs.jsx';
 import { useToast } from '../../shared/ui/Toast.jsx';
 import { AccountTab } from './AccountTab.jsx';
+import { ActivityTab } from './ActivityTab.jsx';
 
 const SAVE_LATER = 'Saving settings arrives in a later phase';
 
@@ -168,7 +169,7 @@ export default function SettingsPage() {
     <>
       <PageHeader title="Settings" desc={`Settings for ${business.name} and your account.`} />
       <PreviewNotice className="mb-4">
-        Business and Account settings are live. Notification settings are a preview and are not
+        Business, Account and Activity are live. Notification settings are a preview and are not
         saved yet.
       </PreviewNotice>
       <Tabs
@@ -180,6 +181,7 @@ export default function SettingsPage() {
           { value: 'business', label: 'Business' },
           { value: 'account', label: 'Account' },
           { value: 'notifications', label: 'Notifications' },
+          { value: 'activity', label: 'Activity' },
         ]}
         className="mb-4"
       />
@@ -189,6 +191,7 @@ export default function SettingsPage() {
         )}
         {tab === 'account' && <AccountTab />}
         {tab === 'notifications' && <NotificationsTab />}
+        {tab === 'activity' && <ActivityTab />}
       </div>
     </>
   );

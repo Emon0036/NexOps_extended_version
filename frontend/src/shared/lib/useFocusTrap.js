@@ -26,6 +26,8 @@ export function useFocusTrap(active, onEscape) {
 
     function onKeyDown(event) {
       if (event.key === 'Escape') {
+        // Focus is on an option while a styled select's list is open: Escape closes only the list.
+        if (event.target.closest?.('option')) return;
         event.stopPropagation();
         onEscapeRef.current?.();
         return;

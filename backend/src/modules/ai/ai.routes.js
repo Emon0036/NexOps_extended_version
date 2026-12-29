@@ -1,8 +1,10 @@
+import { report, askCopilot } from './copilot.service.js';
 import { rateLimit } from 'express-rate-limit';
 import { AppError } from '../../shared/errors.js';
 import { emptyBody } from '../auth/auth.schemas.js';
 import {
   askBody,
+  copilotBody,
   businessParams,
   conversationParams,
   knowledgeBody,
@@ -39,6 +41,27 @@ export function aiRoutes({ db, config }) {
   const limitGeneration = generationLimit(config.ai.userRequestsPer15Min);
   const base = '/businesses/:businessId';
   return [
+    {
+      method: 'get',
+      path: base + '/ai/copilot',
+      access: 'business',
+      capability: 'orders.read',
+      schemas: { params: businessParams },
+      async handler(req, res) {
+        res.json(await report(db, req.membership, actor(req)));
+      },
+    },
+    {
+      method: 'post',
+      path: base + '/ai/copilot',
+      access: 'business',
+      capability: 'orders.read',
+      limits: [limitGeneration],
+      schemas: { params: businessParams, body: copilotBody },
+      async handler(req, res) {
+        res.json(await askCopilot(db, config, req.membership, actor(req), req.valid.body));
+      },
+    },
     {
       method: 'get',
       path: `${base}/ai/settings`,

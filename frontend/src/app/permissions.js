@@ -33,6 +33,7 @@ export const SECTION_ACCESS = {
   customers: OPERATIONS,
   orders: OPERATIONS,
   products: OPERATIONS,
+  storefront: ['owner', 'manager'],
   inventory: ['owner', 'manager'],
   finance: ['owner', 'manager'],
   analytics: ['owner', 'manager', 'viewer'],

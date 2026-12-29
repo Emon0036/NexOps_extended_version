@@ -1,9 +1,10 @@
+import { useSearchParams, Link } from 'react-router';
 import { Receipt } from 'lucide-react';
 import { useState } from 'react';
 import { useBusiness } from '../../app/businessContext.js';
 import { createExpense, listExpenses } from '../operations/operationsApi.js';
 import { useResource } from '../../shared/lib/useResource.js';
-import { formatBDT } from '../../shared/lib/format.js';
+import { formatMoney } from '../../shared/lib/money.js';
 import { Button } from '../../shared/ui/Button.jsx';
 import { Card, PageHeader } from '../../shared/ui/Card.jsx';
 import { EmptyState, ErrorState, Skeleton } from '../../shared/ui/states.jsx';
@@ -11,7 +12,13 @@ import { td, th, tr } from '../../shared/ui/table.js';
 
 export default function FinancePage() {
   const { business, role } = useBusiness();
-  const resource = useResource(`expenses:${business.id}`, (s) => listExpenses(business.id, s));
+  const [params, setParams] = useSearchParams();
+  const { from, to } = Object.fromEntries(params);
+  const page = Number(params.get('page') || 1);
+  const query = from && to ? '?' + new URLSearchParams({ from, to, page }) : '';
+  const resource = useResource('expenses:' + business.id + query, (s) =>
+    listExpenses(business.id, s, query),
+  );
   const [adding, setAdding] = useState(false);
   const [form, setForm] = useState({
     amount: '',
@@ -38,10 +45,7 @@ export default function FinancePage() {
       setSaving(false);
     }
   };
-  const total =
-    resource.status === 'ready'
-      ? resource.data.items.reduce((sum, e) => sum + Number(e.amount), 0)
-      : 0;
+
   return (
     <>
       <PageHeader
@@ -55,6 +59,14 @@ export default function FinancePage() {
           ) : null
         }
       />
+      {query && (
+        <p className="mb-4 text-sm">
+          {from} – {to} ·{' '}
+          <Link to="?" className="text-primary">
+            Clear filters
+          </Link>
+        </p>
+      )}
       {adding && (
         <Card className="mb-4 p-5">
           <form onSubmit={submit} className="grid gap-3 md:grid-cols-5">
@@ -121,7 +133,7 @@ export default function FinancePage() {
       {resource.status === 'ready' && resource.data.items.length > 0 && (
         <Card className="overflow-hidden">
           <div className="px-5 py-3 text-sm font-medium">
-            Total listed: {formatBDT(total.toFixed(2))}
+            Total expenses: {formatMoney(resource.data.expenseTotal, business.currency)}
           </div>
           <div className="overflow-x-auto">
             <table className="w-full">
@@ -139,13 +151,28 @@ export default function FinancePage() {
                     <td className={td}>{e.expenseDate}</td>
                     <td className={td}>{e.category}</td>
                     <td className={td}>{e.note || '—'}</td>
-                    <td className={td}>{formatBDT(e.amount)}</td>
+                    <td className={td}>{formatMoney(e.amount, business.currency)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         </Card>
+      )}
+      {query && resource.data?.total > resource.data?.pageSize && (
+        <div className="mt-3 flex gap-2">
+          {[-1, 1].map((step) => (
+            <Button
+              key={step}
+              disabled={
+                step === -1 ? page <= 1 : page * resource.data.pageSize >= resource.data.total
+              }
+              onClick={() => setParams({ from, to, page: page + step })}
+            >
+              {step === -1 ? 'Previous' : 'Next'}
+            </Button>
+          ))}
+        </div>
       )}
     </>
   );

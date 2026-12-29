@@ -241,6 +241,25 @@ describe('AI Assistant page', () => {
     expect(await screen.findByRole('switch', { name: 'Suggest replies' })).toBeChecked();
   });
 
+  it('ties an answer to one Page when the business has several', async () => {
+    const user = userEvent.setup();
+    const page = (id, pageName) => ({ id, pageId: `9${id}`, pageName, status: 'connected' });
+    const api = mockApi({
+      ai: { available: true },
+      messenger: { channels: [page('1', 'Noksha'), page('2', 'Noksha Kids')] },
+    });
+    renderRoute('/app/101/ai');
+    await user.click(await screen.findByRole('tab', { name: 'Knowledge' }));
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Used for' }), '2');
+    await user.type(screen.getByRole('textbox', { name: 'Title' }), 'Sizes');
+    await user.type(screen.getByRole('textbox', { name: 'Answer' }), 'Ages 2 to 8.');
+    await user.click(screen.getByRole('button', { name: 'Add entry' }));
+    expect(await screen.findByText('Noksha Kids only')).toBeInTheDocument();
+    expect(calls(api, 'POST', '/businesses/101/ai/knowledge')[0].body).toMatchObject({
+      channelId: '2',
+    });
+  });
+
   it('lets the owner add, edit, deactivate and delete knowledge entries', async () => {
     const user = userEvent.setup();
     const api = mockApi({ ai: { available: true } });

@@ -6,7 +6,7 @@ import { businessPath } from './navigation.js';
 import { canOpen, ROLE_LABELS } from './permissions.js';
 
 const linkButton =
-  'inline-flex h-8 items-center rounded-ui border border-line bg-surface px-2.5 text-[13px] font-medium hover:bg-surface-2';
+  'inline-flex h-8 items-center rounded-full border-[1.5px] border-line-strong bg-surface px-3.5 text-[13px] font-bold hover:border-fg hover:bg-primary-subtle hover:text-primary';
 
 /** Shown when the current role may not open a section. UX only: the API enforces access. */
 export function ForbiddenState() {

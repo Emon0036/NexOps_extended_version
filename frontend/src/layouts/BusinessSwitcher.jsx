@@ -12,7 +12,9 @@ function BusinessMark({ business, size = 'md' }) {
     <span
       className={cn(
         'grid shrink-0 place-items-center font-bold text-white',
-        size === 'md' ? 'size-7 rounded-md text-[11px]' : 'size-5 rounded text-[9px]',
+        size === 'md'
+          ? 'size-8 -rotate-3 rounded-[9px_9px_9px_3px] text-[11px]'
+          : 'size-5 rounded-[6px_6px_6px_2px] text-[9px]',
       )}
       style={{ background: business.color }}
       aria-hidden="true"
@@ -38,15 +40,15 @@ export function BusinessSwitcher({ business, compact = false }) {
           {...buttonProps}
           aria-label={`Current business: ${business.name}. Switch business`}
           className={cn(
-            'flex w-full cursor-pointer items-center gap-2.5 rounded-ui border border-line bg-surface p-1.5 text-left transition-colors hover:bg-surface-2',
-            compact && 'justify-center border-transparent',
+            'flex w-full cursor-pointer items-center gap-2.5 rounded-[14px_14px_14px_6px] border-[1.5px] border-edge bg-bg p-2 text-left transition-colors hover:border-line-strong hover:bg-surface-2',
+            compact && 'justify-center border-transparent bg-transparent',
           )}
         >
           <BusinessMark business={business} />
           {!compact && (
             <>
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-[13px] font-medium">{business.name}</span>
+                <span className="block truncate text-[14px] font-bold">{business.name}</span>
                 <span className="block text-[11px] text-muted">{ROLE_LABELS[business.role]}</span>
               </span>
               <ChevronsUpDown className="size-4 text-muted" aria-hidden="true" />

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   MigrationError,
+  countPendingMigrations,
   loadMigrations,
   planMigrations,
   splitStatements,
@@ -56,6 +57,24 @@ describe('loadMigrations', () => {
       '0013_add_ai_autopilot',
       '0014_add_ai_assistant_usage',
       '0015_add_message_receipts',
+      '0016_create_storefront',
+      '0017_add_storefront_look',
+      '0018_add_checkout',
+      '0019_add_web_chat',
+      '0020_external_stores',
+      '0021_order_operations',
+      '0022_performance_indexes',
+      '0023_shared_store',
+      '0024_storefront_revisions',
+      '0025_customer_accounts',
+      '0026_customer_shopping',
+      '0027_store_promotions_community',
+      '0028_order_checkout',
+      '0029_store_chat_scope',
+      '0030_return_reasons',
+      '0031_external_variants',
+      '0032_order_requests',
+      '0033_media_blobs',
     ]);
     for (const migration of migrations) {
       expect(migration.checksum).toMatch(/^[0-9a-f]{64}$/);
@@ -105,9 +124,33 @@ describe('planMigrations', () => {
     expect(() => planMigrations(files, [ghost])).toThrow(/has no file/);
   });
 
+  it('accepts a database updated by a later release only when asked (rollback)', () => {
+    const later = { version: '0009', name: '0009_later', checksum: 'x' };
+    const applied = [...files.map(row), later];
+    expect(() => planMigrations(files, applied)).toThrow(/has no file/);
+    expect(planMigrations(files, applied, { allowNewer: true })).toEqual([]);
+    // A gap inside this build's own range is still an error.
+    expect(() =>
+      planMigrations([files[0], files[2]], files.map(row), { allowNewer: true }),
+    ).toThrow(/has no file/);
+  });
+
   it('refuses a new migration numbered before the latest applied one', () => {
     expect(() => planMigrations(files, [row(files[0]), row(files[2])])).toThrow(
       /older than the latest/,
     );
+  });
+});
+
+describe('countPendingMigrations', () => {
+  it('counts everything on an empty database and passes other errors on', async () => {
+    const dir = migrationDir({ '0001_a.sql': 'SELECT 1;', '0002_b.sql': 'SELECT 1;' });
+    const failing = (code) => ({
+      query: async () => {
+        throw Object.assign(new Error(code), { code });
+      },
+    });
+    expect(await countPendingMigrations(failing('ER_NO_SUCH_TABLE'), dir)).toBe(2);
+    await expect(countPendingMigrations(failing('ECONNREFUSED'), dir)).rejects.toThrow();
   });
 });

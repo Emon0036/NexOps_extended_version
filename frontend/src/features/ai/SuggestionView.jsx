@@ -26,6 +26,11 @@ export function SuggestionView({ suggestion, label = 'AI draft: check before sen
           Based on: {suggestion.sources.map((source) => source.label).join(', ')}
         </p>
       )}
+      {suggestion.links?.length > 0 && (
+        <p className="text-xs text-muted">
+          Verified store links added: {suggestion.links.map((link) => link.label).join(', ')}
+        </p>
+      )}
     </div>
   );
 }

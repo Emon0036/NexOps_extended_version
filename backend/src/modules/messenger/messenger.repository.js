@@ -1,3 +1,4 @@
+import { containsPattern } from '../../shared/sql.js';
 /** All Messenger statements are scoped by the business resolved by the route or verified locally. */
 
 export async function listChannels(db, businessId) {
@@ -199,7 +200,7 @@ export async function listConversations(db, businessId, { status, search, limit 
     clauses.push(`(cc.display_name LIKE ? OR EXISTS (
       SELECT 1 FROM messages searched WHERE searched.business_id=c.business_id
         AND searched.conversation_id=c.id AND searched.message_text LIKE ?))`);
-    params.push(`%${search}%`, `%${search}%`);
+    params.push(containsPattern(search), containsPattern(search));
   }
   const [rows] = await db.execute(
     `SELECT c.id,c.status,c.last_message_at,ch.display_name AS page_name,cc.display_name AS contact_name,

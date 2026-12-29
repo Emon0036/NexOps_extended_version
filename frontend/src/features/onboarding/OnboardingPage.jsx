@@ -16,7 +16,7 @@ const PHONE_PATTERN = /^\+?[0-9][0-9 ()-]{5,30}$/;
 function Section({ title, desc, children }) {
   return (
     <section>
-      <h1 className="text-display font-semibold">{title}</h1>
+      <h1 className="font-head text-display font-semibold">{title}</h1>
       <p className="mt-1.5 mb-7 text-[13px] text-muted">{desc}</p>
       {children}
     </section>
@@ -80,7 +80,7 @@ export default function OnboardingPage() {
 
   return (
     <div className="min-h-full bg-bg">
-      <header className="flex h-16 items-center justify-between border-b border-line bg-surface px-6">
+      <header className="flex h-16 items-center justify-between border-b-[1.5px] border-line bg-surface px-6">
         <NexLogo />
         <Link to="/businesses" className="rounded text-[13px] text-muted hover:text-fg">
           Skip setup
@@ -152,8 +152,10 @@ export default function OnboardingPage() {
               desc={`Creating ${business.name.trim()} makes you its owner.`}
             >
               <div className="grid gap-4 md:grid-cols-2">
-                <div className="rounded-card border border-line bg-surface p-5 text-[13px]">
-                  <h2 className="mb-3 font-semibold">Business</h2>
+                <div className="rounded-card border-[1.5px] border-edge bg-surface p-5 text-[13px] shadow-card">
+                  <h2 className="mb-3 font-head text-[17px] leading-snug font-semibold">
+                    Business
+                  </h2>
                   <dl className="space-y-2">
                     {[
                       ['Name', business.name.trim()],
@@ -168,8 +170,10 @@ export default function OnboardingPage() {
                     ))}
                   </dl>
                 </div>
-                <div className="rounded-card border border-line bg-surface p-5">
-                  <h2 className="mb-3 text-[13px] font-semibold">Next steps after creating</h2>
+                <div className="rounded-card border-[1.5px] border-edge bg-surface p-5 shadow-card">
+                  <h2 className="mb-3 font-head text-[17px] leading-snug font-semibold">
+                    Next steps after creating
+                  </h2>
                   <ul>
                     {[
                       ['Business profile', true],

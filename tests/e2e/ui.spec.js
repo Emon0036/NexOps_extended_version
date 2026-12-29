@@ -17,6 +17,7 @@ const SECTIONS = [
   ['customers', 'Customers'],
   ['orders', 'Orders'],
   ['products', 'Products'],
+  ['storefront', 'Storefront'],
   ['inventory', 'Inventory'],
   ['finance', 'Finance'],
   ['analytics', 'Analytics'],

@@ -5,6 +5,8 @@ import { buildContext, buildInventoryContext } from './ai.context.js';
 import {
   assistantMessage,
   assistantPolicy,
+  attachProductLinks,
+  knowledgeUrls,
   parseSuggestion,
   systemPolicy,
   userMessage,
@@ -42,6 +44,7 @@ function knowledgeShape(row) {
     title: row.title,
     body: row.body,
     active: Boolean(row.active),
+    channelId: row.channel_id === null ? null : String(row.channel_id),
     updatedAt: row.updated_at?.toISOString() ?? null,
   };
 }
@@ -135,7 +138,15 @@ async function auditKnowledge(db, membership, actor, action, id, kind) {
   });
 }
 
+/** An entry can only be tied to one of this business's own Pages. */
+async function assertOwnPage(db, membership, channelId) {
+  if (channelId && !(await repo.channelExists(db, membership.businessId, channelId))) {
+    throw new AppError(422, 'PAGE_NOT_FOUND', 'Choose a Page connected to this business.');
+  }
+}
+
 export async function createKnowledge(db, membership, actor, input) {
+  await assertOwnPage(db, membership, input.channelId);
   const id = await withTransaction(db, async (conn) => {
     if ((await repo.countKnowledge(conn, membership.businessId)) >= MAX_KNOWLEDGE_ENTRIES) {
       throw new AppError(
@@ -162,7 +173,9 @@ export async function updateKnowledge(db, membership, actor, id, input) {
     title: input.title ?? current.title,
     body: input.body ?? current.body,
     active: input.active ?? Boolean(current.active),
+    channelId: input.channelId === undefined ? current.channel_id : input.channelId,
   };
+  await assertOwnPage(db, membership, input.channelId);
   if (!(await repo.updateKnowledge(db, membership.businessId, id, next))) throw notFound();
   await auditKnowledge(db, membership, actor, 'ai.knowledge_updated', id, next.kind);
   return { entry: knowledgeShape(await repo.findKnowledge(db, membership.businessId, id)) };
@@ -173,7 +186,33 @@ export async function deleteKnowledge(db, membership, actor, id) {
   await auditKnowledge(db, membership, actor, 'ai.knowledge_deleted', id);
 }
 
-const PROVIDER_FAILURES = {
+class QuotaExceeded extends Error {}
+
+/**
+ * Reserves one provider call from the business's daily AI budget (shared by every AI feature).
+ * With storefront: true it must also fit the public chat's own share, in one transaction, so a
+ * refused storefront call leaves the shared counter untouched.
+ * @returns {Promise<boolean>} false when a limit is reached
+ */
+export async function reserveAiQuota(db, config, businessId, { storefront = false } = {}) {
+  const since = startOfUtcDay();
+  const day = since.toISOString().slice(0, 10);
+  const all = { businessId, day, since, scope: 'all', limit: config.ai.dailyBusinessLimit };
+  if (!storefront) return repo.reserveQuota(db, all);
+  try {
+    await withTransaction(db, async (conn) => {
+      const share = { ...all, scope: 'storefront', limit: config.ai.storefrontDailyLimit };
+      if (!(await repo.reserveQuota(conn, share))) throw new QuotaExceeded();
+      if (!(await repo.reserveQuota(conn, all))) throw new QuotaExceeded();
+    });
+    return true;
+  } catch (error) {
+    if (error instanceof QuotaExceeded) return false;
+    throw error;
+  }
+}
+
+export const PROVIDER_FAILURES = {
   AI_RATE_LIMITED: {
     status: 429,
     outcome: 'rate_limited',
@@ -226,22 +265,19 @@ async function generate(db, config, membership, actor, kind, source, provider) {
       'AI reply suggestions are turned off for this business.',
     );
   }
-  if (
-    (await repo.usageSince(db, membership.businessId, startOfUtcDay())) >=
-    config.ai.dailyBusinessLimit
-  ) {
+  const assistant = kind === 'assistant';
+  const built = assistant
+    ? await buildInventoryContext(db, membership.businessId, source.question)
+    : await buildContext(db, membership.businessId, source);
+  if (!built) throw notFound();
+  // Reserved atomically just before the provider call (known risk 2, fixed in Commerce E04).
+  if (!(await reserveAiQuota(db, config, membership.businessId))) {
     throw new AppError(
       429,
       'AI_DAILY_LIMIT',
       'This business has used today’s AI suggestions. Reply yourself; the limit resets at 00:00 UTC.',
     );
   }
-
-  const assistant = kind === 'assistant';
-  const built = assistant
-    ? await buildInventoryContext(db, membership.businessId, source.question)
-    : await buildContext(db, membership.businessId, source);
-  if (!built) throw notFound();
 
   const client = provider ?? createAiProvider(config.ai);
   const started = Date.now();
@@ -259,6 +295,14 @@ async function generate(db, config, membership, actor, kind, source, provider) {
       [config.ai.apiKey, config.messenger.appSecret],
       assistant ? { withheldReply: 'The answer was withheld. Please ask again.' } : undefined,
     );
+    if (assistant) {
+      delete suggestion.linkRefs;
+    } else {
+      suggestion = attachProductLinks(suggestion, built.links, {
+        origin: config.appOrigin,
+        allowedUrls: knowledgeUrls(built.context),
+      });
+    }
   } catch (error) {
     const code =
       error instanceof AiProviderError || error?.code === 'AI_INVALID_RESPONSE'

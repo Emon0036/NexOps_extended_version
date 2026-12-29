@@ -250,7 +250,7 @@ describe('Owner inventory assistant', () => {
     });
     const owner = await as('asOwnerA');
     const response = await owner.post(api(`/businesses/${biz.a}/ai/assistant`), {
-      question: 'Ki ki restock korte hobe?',
+      question: 'Ki ki restock korte hobe? private@example.com 01711000111',
     });
     expect(response.status).toBe(200);
     expect(response.body.answer).toMatchObject({
@@ -284,7 +284,8 @@ describe('Owner inventory assistant', () => {
     expect(data.recentStockChanges).toEqual([
       expect.objectContaining({ product: 'Discovery Set', change: -2 }),
     ]);
-    expect(data.question).toBe('Ki ki restock korte hobe?');
+    expect(data.question).toBe('Ki ki restock korte hobe? [email] [number]');
+    expect(data.recentStockChanges[0]).not.toHaveProperty('note');
     const sent = user.content;
     for (const forbidden of ['Rival', 'Old Draft', 'Archived Musk', '777.77', AI_KEY, 'asOwnerA']) {
       expect(sent, forbidden).not.toContain(forbidden);
@@ -331,5 +332,160 @@ describe('Owner inventory assistant', () => {
     expect(capped.status).toBe(429);
     expect(capped.body.error.code).toBe('AI_DAILY_LIMIT');
     expect(aiCalls()).toHaveLength(before);
+  });
+});
+
+describe('Business copilot', () => {
+  const path = () => api('/businesses/' + biz.a + '/ai/copilot');
+  const range = { from: '2025-01-02', to: '2025-01-02' };
+  it('denies restricted, mixed and foreign requests before calling the provider', async () => {
+    const agent = await as('asAgent');
+    for (const question of [
+      'profit on orders',
+      'stock movements',
+      'orders and expenses',
+      'লাভ কত?',
+    ]) {
+      expect((await agent.post(path(), { question })).status).toBe(403);
+    }
+    expect((await (await as('asViewer')).get(path())).status).toBe(403);
+    expect((await (await as('asOwnerB')).get(path())).status).toBe(404);
+    const summary = await agent.get(path());
+    expect(summary.body.metrics).not.toHaveProperty('low');
+    expect(summary.body.metrics).toHaveProperty('orders');
+    expect((await agent.post(path(), { question: 'Delete orders' })).status).toBe(422);
+    expect((await agent.post(path(), { question: 'sales', from: range.from })).status).toBe(400);
+    expect(aiCalls()).toHaveLength(0);
+  });
+  it('matches Orders across Dhaka midnight and distinguishes COD, discounts, refunds and snapshot costs', async () => {
+    await acceptDisclosure(biz.a);
+    const owner = await as('asOwnerA');
+    const [customer] = await pool.execute(
+      "INSERT INTO customers (business_id,name) VALUES (?,'Private Buyer')",
+      [biz.a],
+    );
+    for (const [index, [status, payment, time]] of [
+      ['delivered', 'paid', '2025-01-01 18:00:00'],
+      ['pending', 'cod'],
+      ['pending', 'pending'],
+      ['returned', 'paid'],
+      ['cancelled', 'paid'],
+      ['delivered', 'refunded'],
+      ['confirmed', 'void'],
+      ['delivered', 'paid', '2025-01-02 18:00:00'],
+    ].entries()) {
+      const [order] = await pool.execute(
+        `INSERT INTO orders (business_id,customer_id,order_number,status,payment_status,subtotal,discount,delivery_fee,total,created_at)
+ VALUES (?,?,?,?,?,100.50,10.25,5,95.25,?)`,
+        [biz.a, customer.insertId, 'CP-' + index, status, payment, time ?? '2025-01-02 08:00:00'],
+      );
+      await pool.execute(
+        "INSERT INTO order_items (business_id,order_id,product_id,product_name,quantity,unit_price,line_total,unit_cost) VALUES (?,?,?,'Item',2,50.25,100.50,?)",
+        [biz.a, order.insertId, products.ok, index === 7 ? null : '30.10'],
+      );
+    }
+    await pool.execute(
+      "INSERT INTO expenses (business_id,category,amount,expense_date) VALUES (?,'Rent',40.12,?),(?,'Other',888,?)",
+      [biz.a, range.from, biz.b, range.from],
+    );
+    const ask = async (question) => (await owner.post(path(), { question, ...range })).body;
+    replies.push({ points: ['cash'] });
+    const sales = await ask('Orders for private@test.invalid');
+    expect(sales.metrics).toMatchObject({
+      orders: 3,
+      pending: 2,
+      orderValue: '285.75',
+      collected: '95.25',
+    });
+    expect(sales.commentary).toContain('unpaid');
+    expect(JSON.stringify(aiCalls())).not.toMatch(/Private Buyer|private@test|285.75|95.25/);
+    const listed = await owner.get(
+      api('/businesses/' + biz.a + '/orders?scope=eligible&from=' + range.from + '&to=' + range.to),
+    );
+    expect(listed.body).toMatchObject({ total: 3, orderValue: sales.metrics.orderValue });
+    replies.push(() => json({}, 503));
+    expect(await ask('Profit')).toMatchObject({
+      ai: 'unavailable',
+      metrics: { revenue: '95.25', cogs: '60.20', expenses: '40.12', profit: '-5.07' },
+    });
+    replies.push({ points: ['cash', 'Invent 999'] });
+    expect(await ask('Pending orders')).toMatchObject({
+      ai: 'unavailable',
+      metrics: { orders: 2, orderValue: '190.50' },
+    });
+    replies.push({ points: ['receivable'] });
+    const due = await ask('Unpaid COD for Private Buyer');
+    expect(due).toMatchObject({ topic: 'payments', ai: 'ready' });
+    expect(due.commentary).toContain('Cash on delivery is owed');
+    expect(JSON.stringify(aiCalls())).not.toMatch(/Private Buyer|190.50|95.25/);
+    expect((await ask('Top products')).products).toEqual([{ name: 'Item', units: '6' }]);
+    expect((await ask('Customer trends')).metrics).toEqual({
+      buyers: 1,
+      repeatBuyers: 1,
+      previousBuyers: 0,
+      previousRepeat: 0,
+    });
+    expect(
+      (await owner.post(path(), { question: 'COGS', from: '2025-01-03', to: '2025-01-03' })).body
+        .metrics,
+    ).toMatchObject({ cogs: null, profit: null });
+    expect(
+      (await owner.post(path(), { question: 'sales', from: '2020-01-01', to: '2020-01-01' })).body
+        .metrics,
+    ).toMatchObject({ orders: 0, orderValue: '0.00' });
+  });
+  it('returns figures without opt-in or remaining quota, without a provider call', async () => {
+    await pool.execute(
+      'UPDATE ai_settings SET disclosure_accepted_at=NULL,enabled=0 WHERE business_id=?',
+      [biz.b],
+    );
+    const b = await as('asOwnerB');
+    const off = await b.post(api('/businesses/' + biz.b + '/ai/copilot'), { question: 'sales' });
+    expect(off.body).toMatchObject({ ai: 'off', metrics: { orders: 0 } });
+    await acceptDisclosure(biz.a);
+    buildApp({ AI_DAILY_BUSINESS_LIMIT: '1' });
+    await pool.execute(
+      "INSERT INTO ai_quota_days (business_id,day,scope,used) VALUES (?,UTC_DATE(),'all',1) ON DUPLICATE KEY UPDATE used=1",
+      [biz.a],
+    );
+    const owner = await as('asOwnerA');
+    expect((await owner.post(path(), { question: 'orders' })).body).toMatchObject({
+      ai: 'limit',
+      topic: 'sales',
+    });
+    expect(aiCalls()).toHaveLength(0);
+  });
+  it('keeps exact facts available without AI and isolates daily totals and inventory', async () => {
+    buildApp({ AI_PROVIDER: '' });
+    const manager = await as('asManager');
+    const ask = async (question) => (await manager.post(path(), { question })).body;
+    const today = await ask('আজ কত টাকার অর্ডার এসেছে?');
+    expect(today).toMatchObject({ topic: 'sales', ai: 'off', timezone: 'Asia/Dhaka' });
+    const listed = await manager.get(
+      api('/businesses/' + biz.a + '/orders?scope=eligible&from=' + today.from + '&to=' + today.to),
+    );
+    expect(listed.body.orderValue).toBe(today.metrics.orderValue);
+    const moves = api(
+      '/businesses/' + biz.a + '/inventory/movements?from=' + today.from + '&to=' + today.to,
+    );
+    expect((await manager.get(moves)).body.items).toMatchObject([{ delta: -2, sku: 'EL-GS-2' }]);
+    expect((await (await as('asAgent')).get(moves)).status).toBe(403);
+    expect(
+      (await manager.get(api('/businesses/' + biz.a + '/inventory?status=alerts'))).body.total,
+    ).toBe(3);
+    expect(
+      (
+        await manager.get(
+          api('/businesses/' + biz.a + '/expenses?from=' + range.from + '&to=' + range.to),
+        )
+      ).body,
+    ).toMatchObject({ expenseTotal: '40.12', items: [{ expenseDate: range.from }] });
+    expect((await ask('stock movements')).metrics.netUnits).toBe('-2');
+    expect((await ask('low stock')).metrics).toMatchObject({ soldOut: 1, low: 2 });
+    const other = await (
+      await as('asOwnerB')
+    ).post(api('/businesses/' + biz.b + '/ai/copilot'), { question: 'profit', ...range });
+    expect(other.body.metrics).toMatchObject({ expenses: '888.00', revenue: '0.00' });
+    expect(aiCalls()).toHaveLength(0);
   });
 });

@@ -6,10 +6,10 @@ import { TEST_ORIGIN, testConfig } from '../helpers.js';
 export const STRONG_PASSWORD = 'correct horse battery';
 
 /** The real app wired to the isolated test database. */
-export function buildDbApp(pool, { overrides = {}, extraRoutes = [] } = {}) {
+export function buildDbApp(pool, { overrides = {}, extraRoutes = [], mailer } = {}) {
   const config = testConfig(overrides);
   return {
-    app: createApp({ config, logger: createLogger(config), db: pool, extraRoutes }),
+    app: createApp({ config, logger: createLogger(config), db: pool, extraRoutes, mailer }),
     config,
   };
 }
@@ -33,6 +33,7 @@ export async function browser(app) {
     get: (path) => agent.get(path),
     post: (path, body) => send('post', path, body),
     patch: (path, body) => send('patch', path, body),
+    put: (path, body) => send('put', path, body),
     delete: (path) => send('delete', path),
     get csrf() {
       return csrf;

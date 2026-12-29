@@ -44,11 +44,11 @@ export function ToastProvider({ children }) {
           {toasts.map((item) => (
             <div
               key={item.id}
-              className="pointer-events-auto flex animate-pop-in items-start gap-3 rounded-card border border-line bg-surface p-3.5 shadow-pop"
+              className="pointer-events-auto flex animate-pop-in items-start gap-3 rounded-card border-[1.5px] border-edge bg-surface p-3.5 shadow-pop"
             >
               {icons[item.tone]}
               <div className="min-w-0 flex-1">
-                <div className="text-[13px] font-medium">{item.title}</div>
+                <div className="text-[13.5px] font-bold">{item.title}</div>
                 {item.body && <div className="mt-0.5 text-xs text-muted">{item.body}</div>}
               </div>
               <button

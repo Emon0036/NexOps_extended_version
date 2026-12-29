@@ -18,7 +18,7 @@ export function Badge({ tone = 'neutral', dot = false, className, children }) {
   return (
     <span
       className={cn(
-        'inline-flex h-5 shrink-0 items-center gap-1 rounded-md border px-1.5 text-[11px] font-medium whitespace-nowrap',
+        'inline-flex h-[22px] shrink-0 items-center gap-1.5 rounded-full border px-2 text-[11px] font-bold whitespace-nowrap',
         tones[tone],
         className,
       )}
@@ -34,7 +34,7 @@ export function AIBadge({ label = 'AI-generated', className }) {
   return (
     <span
       className={cn(
-        'inline-flex h-5 items-center gap-1 rounded-md bg-gradient-to-r from-primary-subtle to-primary-subtle/40 px-1.5 text-[11px] font-medium text-primary',
+        'inline-flex h-[22px] items-center gap-1 rounded-full bg-primary-subtle px-2 text-[11px] font-bold text-primary',
         className,
       )}
     >

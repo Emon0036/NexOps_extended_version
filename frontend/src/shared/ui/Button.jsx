@@ -3,19 +3,20 @@ import { cn } from '../lib/cn.js';
 
 const variants = {
   primary:
-    'bg-primary text-primary-fg shadow-[inset_0_1px_0_rgb(255_255_255/0.15),0_1px_2px_rgb(15_23_42/0.12)] hover:bg-primary-hover',
+    'border-[1.5px] border-edge-ink bg-primary text-primary-fg shadow-hard hover:-translate-px hover:bg-primary-hover active:translate-px active:shadow-none',
   secondary:
-    'border border-line bg-surface text-fg shadow-[0_1px_1px_rgb(15_23_42/0.04)] hover:bg-surface-2',
+    'border-[1.5px] border-line-strong bg-surface text-fg hover:border-fg hover:bg-primary-subtle hover:text-primary',
   ghost: 'text-muted hover:bg-surface-2 hover:text-fg',
-  danger: 'bg-danger text-white hover:opacity-90',
+  danger:
+    'border-[1.5px] border-edge-ink bg-danger text-white shadow-hard hover:-translate-px active:translate-px active:shadow-none',
   subtle: 'bg-primary-subtle text-primary hover:brightness-95 dark:hover:brightness-125',
 };
 
 const sizes = {
-  xs: 'h-7 px-2 text-xs [&_svg]:size-3.5',
-  sm: 'h-8 px-2.5 text-[13px]',
-  md: 'h-9 px-3.5 text-[13px]',
-  icon: 'size-9',
+  xs: 'h-7 px-2.5 text-xs [&_svg]:size-3.5',
+  sm: 'h-8 px-3.5 text-[13px]',
+  md: 'h-10 px-5 text-[13.5px]',
+  icon: 'size-10',
   'icon-sm': 'size-8',
 };
 
@@ -53,7 +54,7 @@ export function Button({
       title={unavailable ?? rest.title}
       onClick={isUnavailable ? (event) => event.preventDefault() : onClick}
       className={cn(
-        'inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-ui font-medium whitespace-nowrap transition-[background,color,border,box-shadow] duration-150 select-none disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0',
+        'inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full font-bold whitespace-nowrap transition-[background,color,border,box-shadow,translate] duration-150 select-none disabled:cursor-not-allowed disabled:translate-none disabled:opacity-50 disabled:shadow-none aria-disabled:cursor-not-allowed aria-disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0',
         variants[variant],
         sizes[size],
         className,

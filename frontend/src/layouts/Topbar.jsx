@@ -20,7 +20,7 @@ function Breadcrumbs({ business, section }) {
   const item = findNavItem(section);
   return (
     <nav aria-label="Breadcrumb" className="min-w-0">
-      <ol className="flex min-w-0 items-center gap-1.5 text-[13px]">
+      <ol className="flex min-w-0 items-center gap-1.5 text-[14px] font-semibold">
         <li className="hidden min-w-0 sm:block">
           <Link to={businessPath(business.id)} className="truncate text-muted hover:text-fg">
             {business.name}
@@ -35,7 +35,7 @@ function Breadcrumbs({ business, section }) {
             <li className="hidden text-muted sm:block" aria-hidden="true">
               /
             </li>
-            <li className="truncate font-medium" aria-current="page">
+            <li className="truncate font-bold" aria-current="page">
               {item.label}
             </li>
           </>
@@ -59,14 +59,14 @@ function AccountMenu({ business }) {
           className="cursor-pointer rounded-full"
           aria-label="Account menu"
         >
-          <Avatar name={name} size="sm" />
+          <Avatar name={name} size="md" />
         </button>
       )}
     >
       {(close) => (
         <>
           <div className="px-2.5 py-2">
-            <div className="text-[13px] font-medium">{name}</div>
+            <div className="text-[14px] font-bold">{name}</div>
             <div className="text-xs text-muted">{user?.email}</div>
           </div>
           <MenuDivider />
@@ -117,7 +117,7 @@ export function Topbar({
   onToggleTheme,
 }) {
   return (
-    <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-3 border-b border-line bg-bg/85 px-4 backdrop-blur-md md:px-6">
+    <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center gap-3 border-b-[1.5px] border-line bg-bg px-4 md:px-6">
       <Button
         variant="ghost"
         size="icon-sm"
@@ -142,8 +142,8 @@ export function Topbar({
       <div className="flex-1" />
       {canOpen(business.role, 'ai') && (
         <Link
-          to={businessPath(business.id, 'ai')}
-          className="hidden h-8 items-center gap-1.5 rounded-ui bg-primary-subtle px-2.5 text-[13px] font-medium text-primary hover:brightness-95 sm:inline-flex"
+          to={businessPath(business.id, 'ai') + '?tab=ask&context=' + section}
+          className="hidden h-9 items-center gap-1.5 rounded-full border-[1.5px] border-line-strong bg-primary-subtle px-4 text-[13px] font-bold text-primary hover:border-primary sm:inline-flex"
         >
           <Sparkles className="size-4" aria-hidden="true" />
           Ask AI
@@ -151,7 +151,7 @@ export function Topbar({
       )}
       <Button
         variant="ghost"
-        size="icon-sm"
+        size="icon"
         aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
         onClick={onToggleTheme}
       >

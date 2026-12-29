@@ -51,7 +51,7 @@ function apiError(status, code, message = code) {
  *   messenger?: { setupAvailable?: boolean, oauthAvailable?: boolean, channels?: Array<object>, conversations?: Array<object>, messages?: Record<string, Array<object>> },
  *   alerts?: Array<object>,
  *   ai?: { available?: boolean, enabled?: boolean, autopilot?: boolean, answer?: object, disclosureAccepted?: boolean, knowledge?: Array<object>, suggestion?: object },
- *   routes?: Record<string, (req: { body: any, headers: Record<string, string>, signal?: AbortSignal }) => [number, any?] | Promise<[number, any?]>>,
+ *   routes?: Record<string, (req: { body: any, headers: Record<string, string>, signal?: AbortSignal, searchParams: URLSearchParams }) => [number, any?] | Promise<[number, any?]>>,
  * }} [options]  `routes` override "METHOD /path" (relative to /api/v1).
  */
 export function mockApi({
@@ -169,6 +169,30 @@ export function mockApi({
         return [204];
       }
     }
+    if (path.endsWith('/external-stores')) return [200, { configured: false, connections: [] }];
+    if (path.endsWith('/ai/copilot'))
+      return [
+        200,
+        {
+          topic: method === 'GET' ? 'summary' : 'sales',
+          asOf: STAMP,
+          from: '2026-12-13',
+          to: '2026-12-13',
+          currency: 'BDT',
+          metrics: { orders: 1, orderValue: '95.25', collected: '0.00', pending: 1 },
+          ...(method === 'POST'
+            ? { ai: 'off' }
+            : {
+                alerts: [
+                  {
+                    key: 'pending',
+                    count: 3,
+                    filter: { scope: 'eligible', status: 'pending' },
+                  },
+                ],
+              }),
+        },
+      ];
     if (
       (match = path.match(/^\/businesses\/([^/]+)\/conversations\/([^/]+)\/ai-suggestion$/)) ||
       (match = path.match(/^\/businesses\/([^/]+)\/ai\/test$/)) ||
@@ -311,10 +335,37 @@ export function mockApi({
       ) {
         return [200, { items: [], total: 0, page: 1, pageSize: 20 }];
       }
+      if (method === 'GET' && rest === '/order-filters') {
+        return [200, { pages: [], categories: [], stores: [], openRequests: 0 }];
+      }
       if (method === 'GET' && rest === '/analytics') {
         return [
           200,
-          { revenue: '0.00', orders: 0, expenses: '0.00', customers: 0, topProducts: [] },
+          // The E07 response for a period without orders (see operations.service getAnalytics).
+          {
+            range: { from: '2026-01-01', to: '2026-01-30', timezone: 'Asia/Dhaka' },
+            currency: 'BDT',
+            revenue: '0.00',
+            orders: 0,
+            expenses: '0.00',
+            customers: 0,
+            totals: {
+              placed: 0,
+              eligible: 0,
+              orderValue: '0.00',
+              paidRevenue: '0.00',
+              paidOrders: 0,
+              awaitingPayment: { orders: 0, value: '0.00' },
+              refunded: { orders: 0, value: '0.00' },
+              cancelled: 0,
+              returned: 0,
+            },
+            finance: null,
+            bySource: [],
+            buyers: { buyers: 0, repeatBuyers: 0, newCustomers: 0 },
+            topProducts: [],
+            definitions: {},
+          },
         ];
       }
       if (method === 'GET' && rest === '/members') {
@@ -382,7 +433,12 @@ export function mockApi({
 
     const key = `${method} ${path}`;
     if (routes[key]) {
-      const [status, json] = await routes[key]({ body, headers, signal: init.signal });
+      const [status, json] = await routes[key]({
+        body,
+        headers,
+        signal: init.signal,
+        searchParams: parsedUrl.searchParams,
+      });
       if (status < 400 && json?.user) current = json.user;
       return status >= 400 && typeof json === 'string'
         ? apiError(status, json)

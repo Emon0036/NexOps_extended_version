@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { io } from 'socket.io-client';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { useBusiness } from '../../app/businessContext.js';
 import { useResource } from '../../shared/lib/useResource.js';
 import { formatTime, timeAgo } from '../../shared/lib/format.js';
@@ -34,6 +34,8 @@ import { apiRequest } from '../../lib/apiClient.js';
 import { AiSuggestionPanel } from '../ai/AiSuggestionPanel.jsx';
 import { useAiDrafts } from '../ai/useAiDrafts.js';
 import { getAiSettings } from '../ai/aiApi.js';
+import { ContactInbox } from './ContactInbox.jsx';
+import { WebChatInbox } from './WebChatInbox.jsx';
 
 const FILTERS = [
   { value: 'all', label: 'All' },
@@ -131,7 +133,7 @@ function MessageBubble({ message }) {
   );
 }
 
-export default function InboxPage() {
+function MessengerInbox() {
   const { business, role } = useBusiness();
   const [searchParams, setSearchParams] = useSearchParams();
   const [filter, setFilter] = useState('all');
@@ -399,7 +401,7 @@ export default function InboxPage() {
         <div className="flex items-center gap-2">
           <MessengerMark className="size-5" />
           <div>
-            <h1 className="text-title font-semibold">Unified Inbox</h1>
+            <h1 className="font-head text-title font-semibold">Unified Inbox</h1>
             <p className="text-xs text-muted">
               {connected.map((channel) => channel.pageName).join(', ')} ·{' '}
               {autopilotOn && (
@@ -577,7 +579,9 @@ export default function InboxPage() {
                   <ChevronLeft aria-hidden="true" />
                 </Button>
                 <div className="min-w-0 flex-1">
-                  <h2 className="truncate text-sm font-semibold">{selected.contactName}</h2>
+                  <h2 className="truncate font-head text-[17px] font-semibold">
+                    {selected.contactName}
+                  </h2>
                   <p className="text-xs capitalize text-muted">Messenger · {selected.status}</p>
                 </div>
                 {canManage && (
@@ -679,7 +683,7 @@ export default function InboxPage() {
                     unknownDeliveryNeedsReview
                   }
                   placeholder="Write a reply…"
-                  className="w-full resize-y rounded-ui border border-line bg-bg px-3 py-2 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:opacity-60"
+                  className="w-full resize-y rounded-ui border-[1.5px] border-line-strong bg-bg px-3 py-2 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:opacity-60"
                 />
                 <div className="mt-2 flex items-center justify-between gap-3">
                   <span className="text-[11px] text-muted">
@@ -708,6 +712,55 @@ export default function InboxPage() {
             </>
           )}
         </section>
+      </div>
+    </div>
+  );
+}
+
+const CHANNELS = [
+  { value: 'messenger', label: 'Messenger', search: '' },
+  { value: 'website', label: 'Website chat', search: '?channel=website' },
+  { value: 'contact', label: 'Contact form', search: '?channel=contact' },
+];
+
+/**
+ * The unified inbox: Messenger conversations and website chats side by side. Each channel keeps
+ * its own data and reply path (website replies never go through Facebook).
+ */
+export default function InboxPage() {
+  const [searchParams] = useSearchParams();
+  const requested = searchParams.get('channel');
+  const channel = CHANNELS.some((c) => c.value === requested) ? requested : 'messenger';
+  return (
+    <div className="flex h-full min-h-[520px] flex-col">
+      <nav
+        aria-label="Inbox channels"
+        className="no-bar flex gap-2 overflow-x-auto border-b-[1.5px] border-line bg-surface px-4 py-2.5 md:px-6"
+      >
+        {CHANNELS.map((item) => (
+          <Link
+            key={item.value}
+            to={{ search: item.search }}
+            aria-current={channel === item.value ? 'page' : undefined}
+            className={cn(
+              'inline-flex h-9 shrink-0 items-center rounded-full border-[1.5px] px-4 text-[13px] font-bold whitespace-nowrap transition-colors',
+              channel === item.value
+                ? 'border-edge-ink bg-tab text-tab-fg'
+                : 'border-line-strong text-fg hover:border-fg hover:bg-primary-subtle hover:text-primary',
+            )}
+          >
+            {item.label}
+          </Link>
+        ))}
+      </nav>
+      <div className="flex min-h-0 flex-1 flex-col">
+        {channel === 'website' ? (
+          <WebChatInbox />
+        ) : channel === 'contact' ? (
+          <ContactInbox />
+        ) : (
+          <MessengerInbox />
+        )}
       </div>
     </div>
   );

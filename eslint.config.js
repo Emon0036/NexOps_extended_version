@@ -44,6 +44,12 @@ export default defineConfig([
     languageOptions: { globals: globals.node },
   },
   {
+    // Performance checks run in Node and evaluate measurement code inside the browser page.
+    files: ['tests/perf/**/*.mjs'],
+    languageOptions: { globals: { ...globals.node, ...globals.browser } },
+    rules: { 'no-console': 'off' },
+  },
+  {
     // Startup and dev tooling write directly to the terminal before a logger exists.
     files: ['backend/src/server.js', 'backend/scripts/**/*.js', 'scripts/**/*.mjs'],
     rules: { 'no-console': 'off' },

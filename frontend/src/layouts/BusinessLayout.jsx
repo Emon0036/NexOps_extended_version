@@ -23,7 +23,7 @@ const SAMPLE_SECTIONS = new Set([]);
 
 function SampleDataBanner({ section }) {
   return (
-    <div className="flex items-center gap-2 border-b border-warning/25 bg-warning-subtle px-4 py-1.5 text-xs text-warning md:px-6">
+    <div className="flex items-center gap-2 border-b border-dashed border-warning/40 bg-warning-subtle px-4 py-1.5 text-xs text-warning md:px-6">
       <Info className="size-3.5 shrink-0" aria-hidden="true" />
       <p className="min-w-0">
         <span className="font-semibold">Sample data.</span>{' '}
@@ -49,7 +49,7 @@ function UnknownBusiness() {
         action={
           <Link
             to="/businesses"
-            className="inline-flex h-8 items-center rounded-ui border border-line bg-surface px-2.5 text-[13px] font-medium hover:bg-surface-2"
+            className="inline-flex h-8 items-center rounded-full border-[1.5px] border-line-strong bg-surface px-3.5 text-[13px] font-bold hover:border-fg hover:bg-primary-subtle hover:text-primary"
           >
             View your businesses
           </Link>
@@ -119,8 +119,8 @@ export function BusinessLayout() {
         <aside
           aria-label="Sidebar"
           className={cn(
-            'hidden shrink-0 border-r border-line bg-bg transition-[width] duration-200 lg:block',
-            collapsed ? 'w-[60px]' : 'w-[248px]',
+            'hidden shrink-0 border-r-[1.5px] border-line bg-surface transition-[width] duration-200 lg:block',
+            collapsed ? 'w-[68px]' : 'w-[256px]',
           )}
         >
           <SidebarContent
@@ -135,7 +135,7 @@ export function BusinessLayout() {
           onClose={() => setMobileNavOpen(false)}
           title="Navigation"
           side="left"
-          className="max-w-[280px] bg-bg lg:hidden"
+          className="max-w-[288px] lg:hidden"
         >
           <SidebarContent
             business={business}

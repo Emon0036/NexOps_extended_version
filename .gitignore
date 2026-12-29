@@ -7,6 +7,7 @@ node_modules/
 *.env
 !.env.example
 !**/.env.example
+!**/.env.cloud.example
 
 # Secrets and keys
 *.pem
@@ -45,3 +46,11 @@ playwright/.cache/
 .DS_Store
 Thumbs.db
 
+
+# Uploaded media (Commerce storefront images)
+/backend/storage/
+
+# Database copies hold customer data
+*.sql.partial
+/db-backups/
+/backend/db-backups/

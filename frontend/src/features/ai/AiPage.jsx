@@ -1,3 +1,5 @@
+import { useSearchParams } from 'react-router';
+import { Copilot } from './Copilot.jsx';
 import {
   BookOpen,
   FlaskConical,
@@ -30,6 +32,7 @@ import {
   updateAiSettings,
   updateKnowledge,
 } from './aiApi.js';
+import { getChannels } from '../inbox/messengerApi.js';
 import { SuggestionView } from './SuggestionView.jsx';
 import { InventoryAlerts } from '../inventory/InventoryAlerts.jsx';
 
@@ -42,7 +45,14 @@ function SafetyCard() {
     <Card>
       <CardHeader icon={<ShieldCheck className="text-success" />} title="Safety rules" />
       <ul className="space-y-2 px-5 pb-5 text-[13px] text-muted">
-        <li>Uses only this business’s knowledge, products and the open conversation.</li>
+        <li>
+          Uses only this business’s knowledge, its products and the open conversation. A Page that
+          promotes a store uses the items promoted on it instead.
+        </li>
+        <li>
+          Website chat uses the store’s published items, policies and FAQ. Questions about placed
+          orders are answered by NexOps for the signed-in customer and never sent to the AI.
+        </li>
         <li>Never invents prices, stock, policies or order status; asks or hands over instead.</li>
         <li>
           Drafts by default: a person edits and sends each reply. Only when the owner turns on the
@@ -67,8 +77,11 @@ function DisclosureText({ providerName }) {
       customer’s name or Messenger ID), your active knowledge entries and matching product names,
       prices and stock are sent to {providerName ?? 'the AI provider'} to generate the draft. When
       the owner asks the inventory assistant, the question, product names, SKUs, categories, prices,
-      stock levels and recent stock-change notes are sent (no costs, customers or orders). NexOps
-      stores usage counts only, not the text. Use synthetic or authorized messages while testing.
+      stock levels and recent quantity changes are sent (no adjustment notes, costs, customer
+      records or orders). Do not include personal details in inventory questions. Business reports
+      share only the report topic and applicable explanation options, not your question, names or
+      amounts. NexOps stores usage counts only, not the text. Use synthetic or authorized messages
+      while testing.
     </p>
   );
 }
@@ -297,14 +310,21 @@ function SettingsTab({ businessId, canEdit }) {
   );
 }
 
-const EMPTY_ENTRY = { kind: 'faq', title: '', body: '' };
+const EMPTY_ENTRY = { kind: 'faq', title: '', body: '', channelId: '', scoped: false };
 
 function KnowledgeTab({ businessId }) {
   const { toast } = useToast();
   const resource = useResource(`ai:knowledge:${businessId}`, (signal) =>
     getKnowledge(businessId, signal),
   );
+  const channels = useResource(`ai:knowledge-pages:${businessId}`, (signal) =>
+    getChannels(businessId, signal),
+  );
+  const pages = channels.status === 'ready' ? (channels.data.channels ?? []) : [];
+  const pageName = (id) => pages.find((page) => page.id === id)?.pageName ?? 'One Page';
   const [entry, setEntry] = useState(EMPTY_ENTRY);
+  // Only a business with several Pages, or an entry already tied to one, needs the choice.
+  const choosePage = pages.length > 1 || entry.scoped;
   const [editingId, setEditingId] = useState(null);
   const [confirmId, setConfirmId] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -315,7 +335,12 @@ function KnowledgeTab({ businessId }) {
     setSaving(true);
     setError('');
     try {
-      const body = { kind: entry.kind, title: entry.title.trim(), body: entry.body.trim() };
+      const body = {
+        kind: entry.kind,
+        title: entry.title.trim(),
+        body: entry.body.trim(),
+        ...(choosePage ? { channelId: entry.channelId || null } : {}),
+      };
       if (editingId) await updateKnowledge(businessId, editingId, body);
       else await createKnowledge(businessId, body);
       setEntry(EMPTY_ENTRY);
@@ -379,6 +404,7 @@ function KnowledgeTab({ businessId }) {
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge>{row.kind === 'faq' ? 'FAQ' : 'Policy'}</Badge>
                     <p className="flex-1 text-[13px] font-medium">{row.title}</p>
+                    {row.channelId && <Badge>{pageName(row.channelId)} only</Badge>}
                     {!row.active && <Badge tone="warning">Inactive</Badge>}
                   </div>
                   <p className="text-xs whitespace-pre-wrap text-muted">{row.body}</p>
@@ -390,7 +416,13 @@ function KnowledgeTab({ businessId }) {
                       aria-label={`Edit ${row.title}`}
                       onClick={() => {
                         setEditingId(row.id);
-                        setEntry({ kind: row.kind, title: row.title, body: row.body });
+                        setEntry({
+                          kind: row.kind,
+                          title: row.title,
+                          body: row.body,
+                          channelId: row.channelId ?? '',
+                          scoped: Boolean(row.channelId),
+                        });
                       }}
                     >
                       Edit
@@ -445,6 +477,27 @@ function KnowledgeTab({ businessId }) {
               </Select>
             )}
           </Field>
+          {choosePage && (
+            <Field label="Used for" hint="Answers for one Page never appear on another.">
+              {(ids) => (
+                <Select
+                  {...ids}
+                  value={entry.channelId}
+                  onChange={(event) => setEntry({ ...entry, channelId: event.target.value })}
+                >
+                  <option value="">All Pages and the website</option>
+                  {entry.channelId && !pages.some((page) => page.id === entry.channelId) && (
+                    <option value={entry.channelId}>One Page</option>
+                  )}
+                  {pages.map((page) => (
+                    <option key={page.id} value={page.id}>
+                      {page.pageName}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+          )}
           <Field label="Title" hint={`${entry.title.length}/${TITLE_MAX}`}>
             {(ids) => (
               <Input
@@ -680,7 +733,9 @@ function AskTab({ businessId }) {
 export default function AiPage() {
   const { business, role } = useBusiness();
   const isOwner = role === 'owner';
-  const [tab, setTab] = useState('settings');
+  const [params, setParams] = useSearchParams();
+  const tab = params.get('tab') || 'settings';
+  const setTab = (value) => setParams({ tab: value }, { replace: true });
   const options = isOwner
     ? [
         { value: 'settings', label: 'Settings' },
@@ -688,7 +743,10 @@ export default function AiPage() {
         { value: 'test', label: 'Test reply' },
         { value: 'ask', label: 'Ask AI' },
       ]
-    : [{ value: 'settings', label: 'Settings' }];
+    : [
+        { value: 'settings', label: 'Settings' },
+        { value: 'ask', label: 'Ask AI' },
+      ];
   const current = options.some((option) => option.value === tab) ? tab : 'settings';
   return (
     <>
@@ -696,8 +754,8 @@ export default function AiPage() {
         title="AI Assistant"
         desc={
           isOwner
-            ? 'Turn on reply suggestions, teach the AI your policies, test drafts and ask about your inventory.'
-            : 'AI reply suggestions for the inbox. Only the owner can change these settings.'
+            ? 'Turn on reply suggestions, teach the AI your policies, test drafts and review business performance.'
+            : 'Ask about your business or check inbox settings. Only the owner can change settings.'
         }
       />
       <Tabs
@@ -712,7 +770,16 @@ export default function AiPage() {
         {current === 'settings' && <SettingsTab businessId={business.id} canEdit={isOwner} />}
         {current === 'knowledge' && <KnowledgeTab businessId={business.id} />}
         {current === 'test' && <TestTab businessId={business.id} />}
-        {current === 'ask' && <AskTab businessId={business.id} />}
+        {current === 'ask' && (
+          <Copilot
+            key={business.id + ':' + role + ':' + params.get('context')}
+            businessId={business.id}
+            role={role}
+            context={params.get('context')}
+          >
+            {isOwner && <AskTab businessId={business.id} />}
+          </Copilot>
+        )}
       </div>
     </>
   );

@@ -127,7 +127,10 @@ function Invitations() {
 
   return (
     <section aria-labelledby="invitations-heading" className="mb-8">
-      <h2 id="invitations-heading" className="mb-3 text-[15px] font-semibold">
+      <h2
+        id="invitations-heading"
+        className="mb-3 font-head text-[17px] leading-snug font-semibold"
+      >
         Invitations for you
       </h2>
       <ul className="space-y-2">
@@ -200,7 +203,7 @@ function BusinessList({ businesses, onCreate }) {
             <div className="flex flex-wrap justify-center gap-2">
               <Link
                 to="/onboarding"
-                className="inline-flex h-8 items-center rounded-ui bg-primary px-3 text-[13px] font-medium text-primary-fg hover:bg-primary-hover"
+                className="inline-flex h-8 items-center rounded-full border-[1.5px] border-edge-ink bg-primary px-3.5 text-[13px] font-bold text-primary-fg shadow-hard hover:bg-primary-hover"
               >
                 Set up a business
               </Link>
@@ -219,17 +222,19 @@ function BusinessList({ businesses, onCreate }) {
         <li key={business.id}>
           <Link
             to={businessPath(business.id)}
-            className="group flex items-center gap-4 rounded-card border border-line bg-surface p-4 transition hover:border-line-strong hover:shadow-[0_2px_8px_rgb(15_23_42/0.06)]"
+            className="group flex items-center gap-4 rounded-card border-[1.5px] border-edge bg-surface p-5 shadow-card transition hover:-translate-y-0.5 hover:border-fg hover:shadow-pop"
           >
             <span
-              className="grid size-11 shrink-0 place-items-center rounded-xl text-sm font-bold text-white"
+              className="grid size-12 shrink-0 -rotate-3 place-items-center rounded-[13px_13px_13px_4px] text-[15px] font-bold text-white"
               style={{ background: business.color }}
               aria-hidden="true"
             >
               {business.initials}
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-[14px] font-semibold">{business.name}</span>
+              <span className="block truncate font-head text-[18px] font-semibold">
+                {business.name}
+              </span>
               <span className="mt-0.5 block truncate text-xs text-muted">
                 {business.category ?? 'No category'}
               </span>
@@ -259,7 +264,7 @@ export default function BusinessesPage() {
 
   return (
     <div className="min-h-full bg-bg">
-      <header className="flex h-16 items-center justify-between border-b border-line bg-surface px-6">
+      <header className="flex h-16 items-center justify-between border-b-[1.5px] border-line bg-surface px-6">
         <NexLogo />
         <div className="flex items-center gap-3 text-[13px]">
           <span className="hidden text-muted sm:inline">{user?.email}</span>
@@ -271,8 +276,10 @@ export default function BusinessesPage() {
       <main className="mx-auto max-w-4xl px-6 py-10">
         <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h1 className="text-display font-semibold">Your businesses</h1>
-            <p className="mt-1 text-[13px] text-muted">
+            <h1 className="font-head text-display font-semibold">
+              Your <em className="font-accent text-primary">businesses</em>
+            </h1>
+            <p className="mt-2 text-[14px] text-muted">
               Choose a business to open. Each one keeps its own data and team, and your role can
               differ in each.
             </p>

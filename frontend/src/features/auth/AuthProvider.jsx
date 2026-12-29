@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ApiError, apiRequest, onSessionExpired } from '../../lib/apiClient.js';
 import { AuthContext } from './authContext.js';
 
+const isStorePage = () => window.location.pathname.startsWith('/store/');
+
 /**
  * Holds the signed-in user. On start it asks the server (GET /auth/me, which refreshes the
  * session once if needed) and stays in 'loading' until it knows, so protected pages never flash.
@@ -10,13 +12,26 @@ import { AuthContext } from './authContext.js';
 export function AuthProvider({ children }) {
   // `endedBy` tells the route guard why there is no session: 'signout' (explicit, go to plain
   // /login) or null (never signed in, or expired: go to /login with a return path).
-  const [state, setState] = useState({ status: 'loading', user: null, endedBy: null });
+  // Public storefront pages never use the session: start anonymous there and skip the check,
+  // so shoppers make no signed-in requests (and see no 401s). Store pages link to nothing
+  // behind sign-in.
+  const [state, setState] = useState(() =>
+    isStorePage()
+      ? { status: 'anonymous', user: null, endedBy: null }
+      : { status: 'loading', user: null, endedBy: null },
+  );
 
   useEffect(() => {
     let cancelled = false;
     const stop = onSessionExpired(() =>
       setState({ status: 'anonymous', user: null, endedBy: null }),
     );
+    if (isStorePage()) {
+      return () => {
+        cancelled = true;
+        stop();
+      };
+    }
     apiRequest('/auth/me')
       .then(
         (data) =>

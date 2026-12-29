@@ -147,7 +147,7 @@ function BackLink({ businessId }) {
   return (
     <Link
       to={businessId ? `/app/${businessId}/integrations` : '/businesses'}
-      className="inline-flex h-9 items-center rounded-ui border border-line bg-surface px-3.5 text-[13px] font-medium hover:bg-surface-2"
+      className="inline-flex h-10 items-center rounded-full border-[1.5px] border-line-strong bg-surface px-5 text-[13.5px] font-bold hover:border-fg hover:bg-primary-subtle hover:text-primary"
     >
       {businessId ? 'Back to Integrations' : 'Back to businesses'}
     </Link>

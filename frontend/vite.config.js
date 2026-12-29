@@ -21,6 +21,29 @@ export default defineConfig({
   },
   build: {
     sourcemap: false,
+    rolldownOptions: {
+      output: {
+        // A slow phone waits for every request, so the icons are one file instead of one each, and
+        // so are the small modules that every store page needs.
+        codeSplitting: {
+          groups: [
+            {
+              name: 'react',
+              test: /node_modules[\\/](react|react-dom|react-router|scheduler)[\\/]/,
+              priority: 3,
+            },
+            { name: 'icons', test: /node_modules[\\/]lucide-react/, priority: 2 },
+            { name: 'shared', test: /src[\\/]shared[\\/]/, minShareCount: 4, priority: 2 },
+            {
+              name: 'store',
+              test: /src[\\/]features[\\/]store[\\/]/,
+              minShareCount: 4,
+              priority: 1,
+            },
+          ],
+        },
+      },
+    },
   },
   test: {
     environment: 'jsdom',

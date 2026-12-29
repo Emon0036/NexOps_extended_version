@@ -6,6 +6,8 @@
  *   npm run db:migrate -w backend -- --status           list pending migrations, change nothing
  *   npm run db:migrate -w backend -- --target=test      use the isolated TEST_DB_* database
  *   npm run db:migrate -w backend -- --allow-remote     required when the host is not local
+ *   npm run db:migrate -w backend -- --allow-newer      accept a database a later release updated
+ *                                                       (rolling back the live site)
  *
  * Output never includes credentials, host names or user names.
  */
@@ -25,6 +27,7 @@ const { values: args } = parseArgs({
     target: { type: 'string', default: 'app' },
     status: { type: 'boolean', default: false },
     'allow-remote': { type: 'boolean', default: false },
+    'allow-newer': { type: 'boolean', default: false },
   },
 });
 
@@ -65,6 +68,7 @@ console.log(
 try {
   const result = await runMigrations(pool, {
     dryRun: args.status,
+    allowNewer: args['allow-newer'],
     log: (message) => console.log(`migrate: ${message}`),
   });
   if (args.status) {

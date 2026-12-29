@@ -1,3 +1,5 @@
+import { listAssistantProducts } from '../storefront/storefront.repository.js';
+import { redactForProvider } from './redact.js';
 import * as repo from './ai.repository.js';
 
 /** Hard bounds on what one request can send to the provider. */
@@ -16,7 +18,6 @@ export const CONTEXT_LIMITS = Object.freeze({
   categories: 30,
   movements: 15,
   movementDays: 30,
-  movementReasonChars: 80,
 });
 
 function clip(text, max) {
@@ -49,7 +50,7 @@ function selectProducts(products, conversationText) {
   const words = tokens(conversationText);
   return products
     .map((product, index) => {
-      const own = tokens(`${product.name} ${product.sku} ${product.category ?? ''}`);
+      const own = tokens(`${product.name} ${product.sku ?? ''} ${product.category ?? ''}`);
       let score = 0;
       for (const word of own) if (words.has(word)) score += 1;
       return { product, score, index };
@@ -72,9 +73,74 @@ function selectKnowledge(entries) {
 }
 
 /**
+ * What a Page's AI may recommend when the Page promotes a selling store: the items promoted on
+ * that Page, or the whole published store when the owner allowed it. Public catalog fields only,
+ * whichever business stocks them. Null (use the business's own products) when the Page promotes no
+ * store or nothing has been chosen for it yet.
+ */
+async function pageCatalog(db, businessId, channelId) {
+  const store = channelId ? await repo.promotedStore(db, businessId, channelId) : null;
+  if (!store) return null;
+  const items = await listAssistantProducts(db, String(store.store_business_id), {
+    limit: CONTEXT_LIMITS.productCandidates,
+    ...(store.ai_whole_store ? {} : { ref: store.ref_slug }),
+  });
+  return items.length > 0 ? { store, items } : null;
+}
+
+function pageProduct(item, store, refs, links) {
+  const ref = `product:${item.slug}`;
+  const inStock = Boolean(Number(item.in_stock));
+  refs.set(ref, { type: 'product', id: item.slug, label: item.name });
+  if (inStock) {
+    links.set(ref, {
+      label: item.name,
+      path: `/store/${store.slug}/products/${encodeURIComponent(item.slug)}?ref=${store.ref_slug}`,
+    });
+  }
+  return {
+    ref,
+    name: item.name,
+    category: item.category ?? undefined,
+    price: `${item.price} ${store.currency}`,
+    availability: inStock ? 'in_stock' : 'out_of_stock',
+    hasStoreLink: inStock ? true : undefined,
+  };
+}
+
+/**
+ * Collections a Messenger reply may link to. A Page that promotes only chosen items offers just
+ * the collection its own link opens.
+ */
+async function linkedCollections(db, businessId, promoted, storeSlug, refs, links) {
+  const store = promoted?.store;
+  if (!store && !storeSlug) return [];
+  if (store && !store.ai_whole_store && !store.default_collection_id) return [];
+  const rows = await repo.linkableCollections(
+    db,
+    store ? String(store.store_business_id) : businessId,
+    store && !store.ai_whole_store ? { onlyId: String(store.default_collection_id) } : {},
+  );
+  return rows.map((row) => {
+    const ref = `collection:${row.slug}`;
+    const query = new URLSearchParams({
+      collection: row.slug,
+      ...(store ? { ref: store.ref_slug } : {}),
+    });
+    refs.set(ref, { type: 'collection', id: row.slug, label: row.name });
+    links.set(ref, {
+      label: row.name,
+      path: `/store/${store?.slug ?? storeSlug}/products?${query}`,
+    });
+    return { ref, name: row.name, hasStoreLink: true };
+  });
+}
+
+/**
  * Builds the context for one business only. Every query is scoped by the verified businessId;
  * the conversation must belong to it. Customer names, contact IDs, emails, phones, costs and
- * channel credentials are never included.
+ * channel credentials are never included. Conversations and knowledge never cross Pages; only the
+ * public items of the store a Page promotes can come from another business (see pageCatalog).
  * @param {import('mysql2/promise').Pool} db
  * @param {string} businessId
  * @param {{ conversationId?: string, testMessage?: string }} source
@@ -85,8 +151,10 @@ export async function buildContext(db, businessId, { conversationId, testMessage
   if (!business) return null;
 
   let conversation;
+  let channelId = null;
   if (conversationId) {
-    if (!(await repo.conversationExists(db, businessId, conversationId))) return null;
+    channelId = await repo.conversationChannel(db, businessId, conversationId);
+    if (!channelId) return null;
     const messages = await repo.recentMessages(
       db,
       businessId,
@@ -101,12 +169,20 @@ export async function buildContext(db, businessId, { conversationId, testMessage
     conversation = [{ from: 'customer', text: clip(testMessage, CONTEXT_LIMITS.testMessageChars) }];
   }
 
-  const [knowledgeRows, productRows] = await Promise.all([
-    repo.activeKnowledge(db, businessId, CONTEXT_LIMITS.knowledgeEntries),
-    repo.activeProducts(db, businessId, CONTEXT_LIMITS.productCandidates),
+  const [knowledgeRows, promoted] = await Promise.all([
+    repo.activeKnowledge(db, businessId, CONTEXT_LIMITS.knowledgeEntries, channelId),
+    pageCatalog(db, businessId, channelId),
   ]);
+  const [productRows, storeSlug] = promoted
+    ? [promoted.items, null]
+    : await Promise.all([
+        repo.activeProducts(db, businessId, CONTEXT_LIMITS.productCandidates),
+        repo.publishedStoreSlug(db, businessId),
+      ]);
   const conversationText = conversation.map((message) => message.text).join(' ');
   const refs = new Map();
+  // Server-built store paths, keyed by product ref. The model can only pick refs from here.
+  const links = new Map();
 
   const knowledge = selectKnowledge(knowledgeRows).map((entry) => {
     const ref = `${entry.kind}:${entry.id}`;
@@ -114,8 +190,21 @@ export async function buildContext(db, businessId, { conversationId, testMessage
     return { ref, type: entry.kind, title: entry.title, text: entry.body };
   });
   const products = selectProducts(productRows, conversationText).map((product) => {
+    if (promoted) return pageProduct(product, promoted.store, refs, links);
     const ref = `product:${product.id}`;
     refs.set(ref, { type: 'product', id: String(product.id), label: product.name });
+    // Only real, published, in-stock items of a live store get a link.
+    const linkable =
+      storeSlug &&
+      product.slug &&
+      Boolean(product.storefront_visible) &&
+      Number(product.stock_qty) > 0;
+    if (linkable) {
+      links.set(ref, {
+        label: product.name,
+        path: `/store/${storeSlug}/products/${encodeURIComponent(product.slug)}`,
+      });
+    }
     return {
       ref,
       name: product.name,
@@ -124,17 +213,22 @@ export async function buildContext(db, businessId, { conversationId, testMessage
       price: `${product.price} ${business.currency}`,
       stock: Number(product.stock_qty),
       availability: availability(product),
+      hasStoreLink: linkable ? true : undefined,
     };
   });
+
+  const collections = await linkedCollections(db, businessId, promoted, storeSlug, refs, links);
 
   return {
     context: {
       business: { name: business.name, currency: business.currency },
       knowledge,
       products,
+      ...(collections.length ? { collections } : {}),
       conversation,
     },
     refs,
+    links,
   };
 }
 
@@ -205,9 +299,8 @@ export async function buildInventoryContext(db, businessId, question) {
         product: row.name,
         change: Number(row.delta_qty),
         date: row.created_at.toISOString().slice(0, 10),
-        note: clip(row.reason, CONTEXT_LIMITS.movementReasonChars),
       })),
-      question: clip(question, CONTEXT_LIMITS.questionChars),
+      question: clip(redactForProvider(question), CONTEXT_LIMITS.questionChars),
     },
     refs,
   };

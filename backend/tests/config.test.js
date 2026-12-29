@@ -1,11 +1,16 @@
 import { Writable } from 'node:stream';
 import { describe, expect, it } from 'vitest';
-import { loadConfig } from '../src/config/env.js';
+import { DEFAULT_MAIL_OUTBOX_DIR, DEFAULT_MEDIA_DIR, loadConfig } from '../src/config/env.js';
 import { createLogger } from '../src/shared/logger.js';
 import { TEST_AUTH_ENV, UNREACHABLE_DB_ENV } from './helpers.js';
 
 const DB = { ...UNREACHABLE_DB_ENV, ...TEST_AUTH_ENV, BCRYPT_COST: '12' };
-const PRODUCTION = { ...DB, REGISTRATION_MODE: 'closed' };
+const PRODUCTION = {
+  ...DB,
+  REGISTRATION_MODE: 'closed',
+  MEDIA_LOCAL_DIR: '/srv/nexops/media',
+  TRUST_PROXY_HOPS: '1',
+};
 
 describe('loadConfig', () => {
   it('applies defaults for optional variables', () => {
@@ -61,7 +66,28 @@ describe('loadConfig', () => {
         userRequestsPer15Min: 20,
         autopilotDailyLimit: 100,
         autopilotConversationHourlyLimit: 10,
+        storefrontDailyLimit: 100,
         configured: false,
+      },
+      media: {
+        driver: 'local',
+        localDir: DEFAULT_MEDIA_DIR,
+        maxUploadBytes: 5 * 1024 * 1024,
+      },
+      web: { distDir: undefined },
+      customers: {
+        sessionTtlSeconds: 30 * 86400,
+        idleSeconds: 14 * 86400,
+        registrationsPerHour: 10,
+      },
+      mail: { transport: 'outbox', outboxDir: DEFAULT_MAIL_OUTBOX_DIR, from: 'no-reply@localhost' },
+      commerce: {
+        key: undefined,
+        origins: [],
+        trackingTtlDays: 60,
+        checkoutOrdersPer10Min: 20,
+        chatMessagesPerSession: 40,
+        chatRetentionDays: 30,
       },
     });
     expect(Object.isFrozen(config.database)).toBe(true);
@@ -85,6 +111,17 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ APP_ORIGIN: 'http://localhost:5173', ...DB, ...overrides })).toThrow(
       pattern,
     );
+  });
+
+  it('keeps the local mail outbox out of production and off in tests', () => {
+    const base = { NODE_ENV: 'production', APP_ORIGIN: 'https://app.example.com', ...PRODUCTION };
+    expect(() => loadConfig({ ...base, MAIL_TRANSPORT: 'outbox' })).toThrow(
+      /MAIL_TRANSPORT: outbox is for local development only/,
+    );
+    expect(loadConfig(base).mail.transport).toBe('disabled');
+    expect(
+      loadConfig({ NODE_ENV: 'test', APP_ORIGIN: 'http://localhost:5173', ...DB }).mail.transport,
+    ).toBe('disabled');
   });
 
   it('requires an https origin in production', () => {
@@ -272,7 +309,31 @@ describe('loadConfig', () => {
       /REGISTRATION_MODE: must be 'closed'/,
     );
     expect(() => loadConfig(env)).toThrow(/REGISTRATION_MODE/);
-    expect(loadConfig({ ...env, REGISTRATION_MODE: 'closed' }).auth.secureCookies).toBe(true);
+    expect(loadConfig({ ...env, ...PRODUCTION }).auth.secureCookies).toBe(true);
+  });
+
+  it('accepts database media storage and the platform address header in production', () => {
+    const { MEDIA_LOCAL_DIR: _unused, ...rest } = PRODUCTION;
+    const env = { NODE_ENV: 'production', APP_ORIGIN: 'https://app.example.com', ...rest };
+    const config = loadConfig({
+      ...env,
+      MEDIA_STORAGE_DRIVER: 'database',
+      CLIENT_IP_HEADER: 'cf-connecting-ip',
+    });
+    expect(config.media.driver).toBe('database');
+    expect(config.clientIpHeader).toBe('cf-connecting-ip');
+    expect(() => loadConfig({ ...env, CLIENT_IP_HEADER: 'x-forwarded-for' })).toThrow(
+      /CLIENT_IP_HEADER/,
+    );
+  });
+
+  it('requires durable media storage and the proxy hop count in production', () => {
+    const env = { NODE_ENV: 'production', APP_ORIGIN: 'https://app.example.com', ...PRODUCTION };
+    const { MEDIA_LOCAL_DIR, TRUST_PROXY_HOPS, ...rest } = env;
+    expect(MEDIA_LOCAL_DIR && TRUST_PROXY_HOPS).toBeTruthy();
+    expect(() => loadConfig(rest)).toThrow(/MEDIA_LOCAL_DIR: must point at a durable/);
+    expect(() => loadConfig(rest)).toThrow(/TRUST_PROXY_HOPS: must count/);
+    expect(loadConfig(env).media.localDir).toBe('/srv/nexops/media');
   });
 
   it('never includes variable values in the error message', () => {

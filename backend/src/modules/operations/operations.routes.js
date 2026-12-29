@@ -1,22 +1,47 @@
 import {
   adjustmentBody,
+  analyticsQuery,
+  auditQuery,
+  decisionBody,
+  deliveryBody,
   businessParams,
   customerBody,
+  eraseCustomerBody,
   expenseBody,
+  expenseListQuery,
+  fulfillmentQuery,
   listQuery,
+  orderListQuery,
+  movementQuery,
   orderBody,
+  packedBody,
   paymentBody,
   productBody,
   resourceParams,
+  receiveBody,
+  refundBody,
+  requestParams,
+  returnsBody,
   statusBody,
 } from './operations.schemas.js';
 import * as service from './operations.service.js';
+import * as requests from './orderRequests.service.js';
 
 const actor = (req) => ({ userId: req.auth.userId, requestId: req.id });
 
 /** @param {{ db: import('mysql2/promise').Pool }} deps */
 export function operationsRoutes({ db }) {
   return [
+    {
+      method: 'get',
+      path: '/businesses/:businessId/inventory/movements',
+      access: 'business',
+      capability: 'inventory.read',
+      schemas: { params: businessParams, query: movementQuery },
+      async handler(req, res) {
+        res.json(await service.listMovements(db, req.membership, req.valid.query));
+      },
+    },
     {
       method: 'get',
       path: '/businesses/:businessId/products',
@@ -155,11 +180,22 @@ export function operationsRoutes({ db }) {
       },
     },
     {
+      // Owner-only personal-data erasure; keeps order totals for the books (see RUNBOOK, E08).
+      method: 'post',
+      path: '/businesses/:businessId/customers/:id/erase',
+      access: 'business',
+      capability: 'customers.erase',
+      schemas: { params: resourceParams, body: eraseCustomerBody },
+      async handler(req, res) {
+        res.json(await service.eraseCustomer(db, req.membership, actor(req), req.valid.params.id));
+      },
+    },
+    {
       method: 'get',
       path: '/businesses/:businessId/orders',
       access: 'business',
       capability: 'orders.read',
-      schemas: { params: businessParams, query: listQuery },
+      schemas: { params: businessParams, query: orderListQuery },
       async handler(req, res) {
         res.json(await service.listOrders(db, req.membership, req.valid.query));
       },
@@ -200,6 +236,11 @@ export function operationsRoutes({ db }) {
             actor(req),
             req.valid.params.id,
             req.valid.body.status,
+            {
+              restock: req.valid.body.restock,
+              returnReason: req.valid.body.returnReason,
+              note: req.valid.body.note,
+            },
           ),
         });
       },
@@ -218,6 +259,134 @@ export function operationsRoutes({ db }) {
             actor(req),
             req.valid.params.id,
             req.valid.body.paymentStatus,
+            { note: req.valid.body.note },
+          ),
+        });
+      },
+    },
+    {
+      method: 'post',
+      path: '/businesses/:businessId/orders/:id/returns',
+      access: 'business',
+      capability: 'orders.write',
+      schemas: { params: resourceParams, body: returnsBody },
+      async handler(req, res) {
+        res.json({
+          order: await service.returnItems(
+            db,
+            req.membership,
+            actor(req),
+            req.valid.params.id,
+            req.valid.body,
+          ),
+        });
+      },
+    },
+    {
+      method: 'get',
+      path: '/businesses/:businessId/order-filters',
+      access: 'business',
+      capability: 'orders.read',
+      schemas: { params: businessParams },
+      async handler(req, res) {
+        res.json(await service.getOrderFilters(db, req.membership));
+      },
+    },
+    {
+      method: 'post',
+      path: '/businesses/:businessId/orders/:id/refunds',
+      access: 'business',
+      capability: 'orders.write',
+      schemas: { params: resourceParams, body: refundBody },
+      async handler(req, res) {
+        const { params, body } = req.valid;
+        res.json({
+          order: await service.recordRefund(db, req.membership, actor(req), params.id, body),
+        });
+      },
+    },
+    {
+      method: 'post',
+      path: '/businesses/:businessId/orders/:id/requests/:requestId/decision',
+      access: 'business',
+      capability: 'orders.write',
+      schemas: { params: requestParams, body: decisionBody },
+      async handler(req, res) {
+        const { params, body } = req.valid;
+        res.json({
+          order: await requests.decideRequest(
+            db,
+            req.membership,
+            actor(req),
+            params.id,
+            params.requestId,
+            body,
+          ),
+        });
+      },
+    },
+    {
+      method: 'post',
+      path: '/businesses/:businessId/orders/:id/requests/:requestId/received',
+      access: 'business',
+      capability: 'orders.write',
+      schemas: { params: requestParams, body: receiveBody },
+      async handler(req, res) {
+        const { params, body } = req.valid;
+        res.json({
+          order: await requests.receiveReturn(
+            db,
+            req.membership,
+            actor(req),
+            params.id,
+            params.requestId,
+            body,
+          ),
+        });
+      },
+    },
+    {
+      method: 'get',
+      path: '/businesses/:businessId/fulfillment',
+      access: 'business',
+      capability: 'orders.read',
+      schemas: { params: businessParams, query: fulfillmentQuery },
+      async handler(req, res) {
+        res.json(await service.listFulfillment(db, req.membership, req.valid.query));
+      },
+    },
+    {
+      method: 'patch',
+      path: '/businesses/:businessId/fulfillment/:id',
+      access: 'business',
+      capability: 'orders.write',
+      schemas: { params: resourceParams, body: packedBody },
+      async handler(req, res) {
+        res.json(
+          await service.setLinePacked(
+            db,
+            req.membership,
+            actor(req),
+            req.valid.params.id,
+            req.valid.body.packed,
+          ),
+        );
+      },
+    },
+    {
+      method: 'patch',
+      path: '/businesses/:businessId/orders/:id/delivery',
+      access: 'business',
+      capability: 'orders.write',
+      schemas: { params: resourceParams, body: deliveryBody },
+      async handler(req, res) {
+        res.json({
+          order: await service.updateDelivery(
+            db,
+            req.membership,
+            actor(req),
+            req.valid.params.id,
+            req.valid.body,
           ),
         });
       },
@@ -227,7 +396,7 @@ export function operationsRoutes({ db }) {
       path: '/businesses/:businessId/expenses',
       access: 'business',
       capability: 'finance.read',
-      schemas: { params: businessParams, query: listQuery },
+      schemas: { params: businessParams, query: expenseListQuery },
       async handler(req, res) {
         res.json(await service.listExpenses(db, req.membership, req.valid.query));
       },
@@ -283,9 +452,30 @@ export function operationsRoutes({ db }) {
       path: '/businesses/:businessId/analytics',
       access: 'business',
       capability: 'analytics.read',
-      schemas: { params: businessParams },
+      schemas: { params: businessParams, query: analyticsQuery },
       async handler(req, res) {
-        res.json(await service.getAnalytics(db, req.membership));
+        res.json(await service.getAnalytics(db, req.membership, actor(req), req.valid.query));
+      },
+    },
+    {
+      // Authorized order history: the customer record needs customers.read, the totals orders.read.
+      method: 'get',
+      path: '/businesses/:businessId/customers/:id/orders-summary',
+      access: 'business',
+      capability: 'orders.read',
+      schemas: { params: resourceParams },
+      async handler(req, res) {
+        res.json(await service.getCustomerHistory(db, req.membership, req.valid.params.id));
+      },
+    },
+    {
+      method: 'get',
+      path: '/businesses/:businessId/audit',
+      access: 'business',
+      capability: 'audit.read',
+      schemas: { params: businessParams, query: auditQuery },
+      async handler(req, res) {
+        res.json(await service.listAudit(db, req.membership, req.valid.query));
       },
     },
   ];

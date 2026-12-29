@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { parseSuggestion, systemPolicy, userMessage } from '../src/modules/ai/ai.prompt.js';
+import {
+  attachProductLinks,
+  knowledgeUrls,
+  parseSuggestion,
+  systemPolicy,
+  userMessage,
+} from '../src/modules/ai/ai.prompt.js';
 import { AiProviderError, createAiProvider } from '../src/modules/ai/ai.provider.js';
 
 const AI = {
@@ -139,6 +145,7 @@ describe('AI prompt and response handling', () => {
       needsHuman: false,
       reason: 'From FAQ',
       sources: [{ type: 'faq', id: '1', label: 'Delivery time' }],
+      linkRefs: [],
     });
     expect(JSON.stringify(result)).not.toMatch(/[<>]|chain of thought/);
   });
@@ -174,5 +181,70 @@ describe('AI prompt and response handling', () => {
       refs,
     );
     expect(long.reply).toHaveLength(1000);
+  });
+});
+
+describe('Messenger product links (Commerce E07)', () => {
+  const links = new Map([
+    ['product:7', { label: 'Rose Mist', path: '/store/elora-demo/products/rose-mist' }],
+  ]);
+  const origin = 'https://shop.example.test';
+
+  it('builds links only from server-validated refs and caps them', () => {
+    const parsed = parseSuggestion(
+      JSON.stringify({
+        reply: 'Rose Mist is in stock.',
+        needsHuman: false,
+        reason: '',
+        sources: ['product:7'],
+        links: ['product:7', 'product:999', 'product:7'],
+      }),
+      new Map([['product:7', { type: 'product', id: '7', label: 'Rose Mist' }]]),
+    );
+    expect(parsed.linkRefs).toEqual(['product:7', 'product:999']);
+    const result = attachProductLinks(parsed, links, { origin });
+    expect(result.links).toEqual([
+      {
+        ref: 'product:7',
+        label: 'Rose Mist',
+        url: 'https://shop.example.test/store/elora-demo/products/rose-mist',
+      },
+    ]);
+    expect(result.reply).toBe(
+      'Rose Mist is in stock.\n\nRose Mist: https://shop.example.test/store/elora-demo/products/rose-mist',
+    );
+    expect(result).not.toHaveProperty('linkRefs');
+  });
+
+  it('removes addresses the model invented but keeps ones from the owner’s knowledge', () => {
+    const context = { knowledge: [{ text: 'Size guide: https://elora.example/size' }] };
+    const result = attachProductLinks(
+      {
+        reply: 'See https://evil.example/pay and https://elora.example/size for sizes.',
+        linkRefs: ['product:404'],
+      },
+      links,
+      { origin, allowedUrls: knowledgeUrls(context) },
+    );
+    expect(result.reply).toBe('See and https://elora.example/size for sizes.');
+    expect(result.links).toEqual([]);
+  });
+
+  it('tells the model to return refs, never addresses', () => {
+    const policy = systemPolicy({ tone: 'friendly', replyLanguage: 'match' });
+    expect(policy).toMatch(/Never write web addresses yourself/);
+    expect(policy).toMatch(/hasStoreLink/);
+  });
+
+  it('drops link refs when a draft is withheld', () => {
+    const parsed = parseSuggestion(
+      JSON.stringify({
+        reply: 'key gsk_abcdefgh12345678',
+        needsHuman: false,
+        links: ['product:7'],
+      }),
+      new Map(),
+    );
+    expect(parsed.linkRefs).toEqual([]);
   });
 });

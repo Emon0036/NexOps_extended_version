@@ -33,7 +33,12 @@ export function testConfig(overrides = {}) {
   // Non-test modes get their real rules: cost 12, and closed sign-up in production.
   const productionRules =
     overrides.NODE_ENV === 'production'
-      ? { BCRYPT_COST: '12', REGISTRATION_MODE: 'closed' }
+      ? {
+          BCRYPT_COST: '12',
+          REGISTRATION_MODE: 'closed',
+          MEDIA_LOCAL_DIR: 'storage/media-test',
+          TRUST_PROXY_HOPS: '1',
+        }
       : overrides.NODE_ENV === 'development'
         ? { BCRYPT_COST: '12' }
         : {};

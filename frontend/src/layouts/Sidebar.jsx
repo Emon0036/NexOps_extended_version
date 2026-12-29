@@ -25,7 +25,7 @@ export function SidebarContent({ business, badges, compact = false, onCollapse, 
     <div className="flex h-full flex-col">
       <div
         className={cn(
-          'flex h-14 items-center px-4',
+          'flex h-16 shrink-0 items-center px-4',
           compact ? 'justify-center px-0' : 'justify-between',
         )}
       >
@@ -52,11 +52,11 @@ export function SidebarContent({ business, badges, compact = false, onCollapse, 
       </div>
       <nav className={cn('flex-1 overflow-y-auto px-3 pb-4', compact && 'px-2')} aria-label="Main">
         {groups.map((group) => (
-          <div key={group.title} className="mt-3 first:mt-1">
+          <div key={group.title} className="mt-4 first:mt-1">
             {compact ? (
               <div className="mx-2 mb-2 h-px bg-line" aria-hidden="true" />
             ) : (
-              <h2 className="px-2 pb-1 text-[11px] font-medium tracking-wide text-muted uppercase">
+              <h2 className="flex items-center gap-2.5 px-2.5 pb-1.5 text-[11px] font-extrabold tracking-[0.09em] text-muted uppercase after:h-px after:flex-1 after:bg-line">
                 {group.title}
               </h2>
             )}
@@ -73,11 +73,11 @@ export function SidebarContent({ business, badges, compact = false, onCollapse, 
                       aria-label={compact ? item.label : undefined}
                       className={({ isActive }) =>
                         cn(
-                          'group relative flex h-8 w-full items-center gap-2.5 rounded-ui px-2 text-[13px] transition-colors',
+                          'group relative flex h-9 w-full items-center gap-3 rounded-ui border px-2.5 text-[14px] transition-colors',
                           compact && 'justify-center px-0',
                           isActive
-                            ? 'bg-surface font-medium text-fg shadow-[0_1px_2px_rgb(15_23_42/0.06)] ring-1 ring-line'
-                            : 'text-muted hover:bg-surface-2 hover:text-fg',
+                            ? 'border-line-strong bg-primary-subtle font-bold text-primary'
+                            : 'border-transparent font-semibold text-fg hover:border-line hover:bg-surface-2',
                         )
                       }
                     >
@@ -85,7 +85,7 @@ export function SidebarContent({ business, badges, compact = false, onCollapse, 
                         <>
                           <Icon
                             className={cn(
-                              'size-4 shrink-0',
+                              'size-[17px] shrink-0',
                               isActive ? 'text-primary' : 'text-muted',
                             )}
                             aria-hidden="true"
@@ -123,14 +123,14 @@ export function SidebarContent({ business, badges, compact = false, onCollapse, 
       </nav>
       <div
         className={cn(
-          'flex items-center gap-2.5 border-t border-line p-3',
+          'flex items-center gap-2.5 border-t border-dashed border-line-strong p-3',
           compact && 'justify-center px-2',
         )}
       >
         <Avatar name={userName} size="sm" />
         {!compact && (
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-[13px] font-medium">{userName}</span>
+            <span className="block truncate text-[13.5px] font-bold">{userName}</span>
             <span className="block truncate text-[11px] text-muted">
               {ROLE_LABELS[business.role]}
             </span>

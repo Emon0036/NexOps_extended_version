@@ -207,6 +207,15 @@ export function createMetaClient({ version, fetchImpl = fetch, timeoutMs = 10_00
       return pages;
     },
 
+    /**
+     * Reads the Page with its own saved token. Meta answers only while the token is valid, which
+     * requires that someone with a task on the Page still authorizes this app (read-only).
+     */
+    async getPage(pageId, pageToken) {
+      const data = await readWithRetry(String(pageId), pageToken, { fields: 'id,name' });
+      return { id: String(data?.id ?? ''), name: String(data?.name ?? '').slice(0, 160) };
+    },
+
     /** Subscribes this app to the Page's message webhooks. Not retried: it changes Meta state. */
     async subscribePage(pageId, pageToken) {
       const data = await request('POST', `${pageId}/subscribed_apps`, pageToken, {

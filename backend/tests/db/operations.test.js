@@ -193,7 +193,9 @@ describe('Phase 05 operations', () => {
     expect(expense.status).toBe(201);
     expect(expense.body.expense.amount).toBe('125.75');
 
-    const analytics = await owner.get(api(`/businesses/${biz.a}/analytics`));
+    const analytics = await owner.get(
+      api(`/businesses/${biz.a}/analytics?from=2026-12-01&to=2026-12-31`),
+    );
     expect(analytics.status).toBe(200);
     expect(analytics.body.expenses).toBe('125.75');
 

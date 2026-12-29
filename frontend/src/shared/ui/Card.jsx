@@ -2,7 +2,10 @@ import { cn } from '../lib/cn.js';
 
 export function Card({ className, children, ...rest }) {
   return (
-    <div {...rest} className={cn('rounded-card border border-line bg-surface', className)}>
+    <div
+      {...rest}
+      className={cn('rounded-card border-[1.5px] border-edge bg-surface shadow-card', className)}
+    >
       {children}
     </div>
   );
@@ -22,7 +25,7 @@ export function CardHeader({ title, desc, action, icon, className, as: Heading =
           </div>
         )}
         <div className="min-w-0">
-          <Heading className="text-sm font-semibold tracking-tight">{title}</Heading>
+          <Heading className="font-head text-[17px] leading-snug font-semibold">{title}</Heading>
           {desc && <p className="mt-0.5 text-xs text-muted">{desc}</p>}
         </div>
       </div>
@@ -33,14 +36,14 @@ export function CardHeader({ title, desc, action, icon, className, as: Heading =
 
 /**
  * Page title block. Each page renders exactly one h1 here.
- * @param {{ title: string, desc?: import('react').ReactNode, actions?: import('react').ReactNode, children?: import('react').ReactNode }} props
+ * @param {{ title: import('react').ReactNode, desc?: import('react').ReactNode, actions?: import('react').ReactNode, children?: import('react').ReactNode }} props
  */
 export function PageHeader({ title, desc, actions, children }) {
   return (
     <div className="mb-6 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
       <div className="min-w-0">
-        <h1 className="text-display font-semibold">{title}</h1>
-        {desc && <p className="mt-1 text-[13px] text-muted">{desc}</p>}
+        <h1 className="font-head text-display font-semibold text-balance">{title}</h1>
+        {desc && <p className="mt-2 max-w-[95ch] text-pretty text-[14px] text-muted">{desc}</p>}
         {children}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
