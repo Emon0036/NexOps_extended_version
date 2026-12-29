@@ -287,7 +287,8 @@ describe('Messenger inbox API against MySQL', () => {
     expect((await owner.post(path, body)).body.message.deliveryStatus).toBe('unknown');
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     const inbox = await owner.get(api(`/businesses/${businesses.owner}/conversations`));
-    expect(inbox.body.conversations[0].hasUnknownDelivery).toBe(true);
+    const mine = inbox.body.conversations.find((item) => item.id === conversationId);
+    expect(mine.hasUnknownDelivery).toBe(true);
   });
 
   it('syncs conversations and messages idempotently and marks rejected tokens invalid', async () => {
