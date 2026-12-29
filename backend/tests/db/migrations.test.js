@@ -132,7 +132,7 @@ describe('repository migrations on a fresh database', () => {
 
   it('are safe to re-run: nothing is applied twice', async () => {
     const rerun = await runMigrations(pool);
-    expect(rerun).toEqual({ applied: [], pending: [], alreadyApplied: 33 });
+    expect(rerun).toEqual({ applied: [], pending: [], alreadyApplied: 35 });
     const status = await runMigrations(pool, { dryRun: true });
     expect(status.pending).toEqual([]);
   });
@@ -140,9 +140,9 @@ describe('repository migrations on a fresh database', () => {
   it('serialize concurrent runs with the migration lock', async () => {
     await resetTestDatabase(pool);
     const [first, second] = await Promise.all([runMigrations(pool), runMigrations(pool)]);
-    expect(first.applied.length + second.applied.length).toBe(33);
+    expect(first.applied.length + second.applied.length).toBe(35);
     const [[{ count }]] = await pool.query('SELECT COUNT(*) AS count FROM schema_migrations');
-    expect(Number(count)).toBe(33);
+    expect(Number(count)).toBe(35);
   });
 
   it('create InnoDB utf8mb4 tables only', async () => {
@@ -213,6 +213,7 @@ describe('repository migrations on a fresh database', () => {
       { name: 'fk_media_assets_business', onDelete: 'RESTRICT' },
       { name: 'fk_media_assets_created_by', onDelete: 'SET NULL' },
       { name: 'fk_messages_conversation', onDelete: 'RESTRICT' },
+      { name: 'fk_messages_unknown_reviewed_by', onDelete: 'SET NULL' },
       { name: 'fk_meta_oauth_flows_business', onDelete: 'RESTRICT' },
       { name: 'fk_meta_oauth_flows_session', onDelete: 'CASCADE' },
       { name: 'fk_meta_oauth_flows_user', onDelete: 'CASCADE' },

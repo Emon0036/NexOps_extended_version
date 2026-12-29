@@ -350,7 +350,8 @@ export async function listConversations(db, membership, query) {
       status: row.status,
       contactName: row.contact_name,
       unreadCount: Number(row.unread_count),
-      hasUnknownDelivery: Boolean(row.has_unknown_delivery),
+      // EXISTS comes back as a big-number string ('0'/'1'); Boolean('0') would be true.
+      hasUnknownDelivery: Number(row.has_unknown_delivery) === 1,
       unknownDeliveryText: row.unknown_delivery_text ?? null,
       unknownDeliveryAt: row.unknown_delivery_at
         ? new Date(row.unknown_delivery_at).toISOString()
@@ -486,6 +487,7 @@ export async function sendMessage(db, config, membership, actor, conversationId,
  */
 export async function acknowledgeUnknownDelivery(db, membership, actor, conversationId) {
   let acknowledged = 0;
+  let hasUnknownDelivery = false;
   await withTransaction(db, async (conn) => {
     const conversation = await repo.findConversation(conn, membership.businessId, conversationId, {
       forUpdate: true,
@@ -497,6 +499,7 @@ export async function acknowledgeUnknownDelivery(db, membership, actor, conversa
       conversationId,
       actor.userId,
     );
+    hasUnknownDelivery = await repo.hasUnknownDelivery(conn, membership.businessId, conversationId);
     if (acknowledged > 0) {
       await insertAuditLog(conn, {
         action: 'messenger.unknown_delivery_acknowledged',
@@ -509,7 +512,7 @@ export async function acknowledgeUnknownDelivery(db, membership, actor, conversa
       });
     }
   });
-  return { acknowledged, hasUnknownDelivery: false };
+  return { acknowledged, hasUnknownDelivery };
 }
 
 export async function setConversationStatus(db, membership, actor, conversationId, status) {

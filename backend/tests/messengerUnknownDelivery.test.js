@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   acknowledgeUnknownDelivery,
+  hasUnknownDelivery,
   reconcileOutboundMessage,
 } from '../src/modules/messenger/messenger.repository.js';
+import { listConversations } from '../src/modules/messenger/messenger.service.js';
 
 const SENT = new Date('2026-12-29T12:00:00.000Z');
 
@@ -78,5 +80,46 @@ describe('unknown-delivery reconciliation', () => {
     expect(sql).toContain('unknown_reviewed_at=UTC_TIMESTAMP(3)');
     expect(sql).toContain('unknown_reviewed_at IS NULL');
     expect(params).toEqual(['7', '101', '55']);
+  });
+});
+
+describe('unknown-delivery flag mapping', () => {
+  // mysql2 bigNumberStrings returns EXISTS as '0'/'1'; Boolean('0') is true, which kept the
+  // warning on forever even after acknowledgement.
+  it.each([
+    ['0', false],
+    ['1', true],
+    [0, false],
+    [1, true],
+  ])('maps has_unknown_delivery %s to %s', async (value, expected) => {
+    const db = {
+      execute: vi.fn(async () => [
+        [
+          {
+            id: 55,
+            status: 'open',
+            contact_name: 'Customer',
+            unread_count: '0',
+            has_unknown_delivery: value,
+            unknown_delivery_text: expected ? 'Check me' : null,
+            unknown_delivery_at: null,
+            last_message_at: null,
+            latest_text: '',
+            latest_direction: 'inbound',
+            page_name: 'Page',
+            autopilot_last: null,
+          },
+        ],
+      ]),
+    };
+    const result = await listConversations(db, { businessId: '101' }, { status: 'all' });
+    expect(result.conversations[0].hasUnknownDelivery).toBe(expected);
+  });
+
+  it('hasUnknownDelivery parses the EXISTS string', async () => {
+    const conn = { execute: vi.fn(async () => [[{ has_unknown: '0' }]]) };
+    await expect(hasUnknownDelivery(conn, '101', '55')).resolves.toBe(false);
+    conn.execute.mockResolvedValueOnce([[{ has_unknown: '1' }]]);
+    await expect(hasUnknownDelivery(conn, '101', '55')).resolves.toBe(true);
   });
 });

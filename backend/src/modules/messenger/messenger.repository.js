@@ -396,6 +396,21 @@ export async function updateConversationStatus(db, businessId, conversationId, s
  * checked in Meta. Persisted, so the warning stays gone across reloads and devices.
  * Idempotent: a second call affects no rows.
  */
+/** Whether a conversation still has an unreviewed unknown (or stale pending) outbound reply. */
+export async function hasUnknownDelivery(conn, businessId, conversationId) {
+  const [rows] = await conn.execute(
+    `SELECT EXISTS (SELECT 1 FROM messages
+       WHERE business_id=? AND conversation_id=? AND direction='outbound'
+         AND unknown_reviewed_at IS NULL
+         AND (delivery_status='unknown'
+           OR (delivery_status='pending'
+             AND sent_at < UTC_TIMESTAMP(3) - INTERVAL 5 MINUTE))) AS has_unknown`,
+    [businessId, conversationId],
+  );
+  // EXISTS is a big-number string ('0'/'1') under bigNumberStrings; Boolean('0') is true.
+  return Number(rows[0]?.has_unknown) === 1;
+}
+
 export async function acknowledgeUnknownDelivery(conn, businessId, conversationId, userId) {
   const [result] = await conn.execute(
     `UPDATE messages
