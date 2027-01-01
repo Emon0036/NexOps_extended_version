@@ -58,6 +58,7 @@ describe('Business copilot', () => {
     const user = userEvent.setup();
     mockApi();
     const { router } = renderRoute('/app/101/ai?tab=ask&context=orders');
+    await user.click(await screen.findByRole('button', { name: 'Business reports' }));
     expect(await screen.findByRole('textbox', { name: 'Your question' })).toHaveValue(
       'Which orders are pending?',
     );
@@ -69,6 +70,8 @@ describe('Business copilot', () => {
       '/app/101/orders?from=2026-12-13&to=2026-12-13&scope=eligible',
     );
     await router.navigate('/app/102/ai?tab=ask');
+    await screen.findByRole('button', { name: /Current business: Gadget Haat BD/ });
+    await user.click(await screen.findByRole('button', { name: 'Business reports' }));
     await waitFor(() =>
       expect(screen.getByRole('textbox', { name: 'Your question' })).toHaveValue(''),
     );
@@ -95,6 +98,7 @@ describe('Copilot breakdowns', () => {
   const ask = async (question) => {
     const user = userEvent.setup();
     renderRoute('/app/101/ai?tab=ask');
+    await user.click(await screen.findByRole('button', { name: 'Business reports' }));
     await user.type(await screen.findByRole('textbox', { name: 'Your question' }), question);
     await user.click(screen.getByRole('button', { name: 'Ask AI' }));
     await screen.findByText(/AI commentary is off/);

@@ -432,7 +432,7 @@ function Report({ data, id }) {
 
 export function Copilot({ businessId, role, context, children }) {
   const resultRef = useRef(null);
-  const [view, setView] = useState('reports');
+  const [view, setView] = useState('chat');
   const [question, setQuestion] = useState(
     Object.hasOwn(prompts, context) && canOpen(role, context) ? prompts[context] : '',
   );
@@ -477,8 +477,8 @@ export function Copilot({ businessId, role, context, children }) {
     <>
       <div className="mb-4 flex flex-wrap gap-2">
         {[
-          ['reports', 'Business reports'],
           ['chat', 'Copilot Chat'],
+          ['reports', 'Business reports'],
           ...(children ? [['detail', 'Inventory detail']] : []),
         ].map(([key, name]) => (
           <Button
