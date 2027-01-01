@@ -5,7 +5,10 @@ import { io as createSocketClient } from 'socket.io-client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createLogger } from '../../src/shared/logger.js';
 import { attachRealtimeServer } from '../../src/realtime/socket.js';
-import { processMetaWebhookBatch } from '../../src/modules/webhooks/metaWebhook.worker.js';
+import {
+  processMetaWebhookBatch,
+  startMetaWebhookWorker,
+} from '../../src/modules/webhooks/metaWebhook.worker.js';
 import { encryptPageToken } from '../../src/modules/messenger/messenger.crypto.js';
 import { MetaApiError } from '../../src/modules/messenger/meta.client.js';
 import { STRONG_PASSWORD, browser, buildDbApp, setCookie } from './authClient.js';
@@ -619,5 +622,36 @@ describe('Messenger delivery and read receipts', () => {
       { processed: 1, retried: 0 },
     );
     expect(emit).not.toHaveBeenCalled();
+  });
+});
+
+describe('instant webhook handling', () => {
+  it('handles delivered messages at once instead of waiting for the next poll', async () => {
+    const page = await seedChannel(businessA, '610000077');
+    const worker = startMetaWebhookWorker({
+      db: pool,
+      config,
+      logger: createLogger(config),
+      pollIntervalMs: 60_000,
+    });
+    app.locals.realtime.wakeWebhookWorker = worker.wake;
+    try {
+      const mids = ['mid-wake-1', 'mid-wake-2', 'mid-wake-3'];
+      // Sent together, so some arrive while the worker is already busy with an earlier one.
+      const sent = await Promise.all(
+        mids.map((mid) => signedPost(app, makePayload(page.pageId, '710000077', mid, 'Hi'))),
+      );
+      expect(sent.map((response) => response.status)).toEqual([200, 200, 200]);
+      await waitFor(async () => {
+        const [rows] = await pool.execute(
+          'SELECT id FROM messages WHERE business_id=? AND external_message_id IN (?,?,?)',
+          [businessA, ...mids],
+        );
+        return rows.length === mids.length;
+      });
+    } finally {
+      worker.stop();
+      await worker.idle();
+    }
   });
 });

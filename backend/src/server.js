@@ -58,6 +58,7 @@ const webhookWorker = startMetaWebhookWorker({ db, io: realtime.io, logger, conf
 // are not subscribed/delivered. Pauses while a sleeping host (Render free) is asleep.
 const messengerAutoScan = startMessengerAutoScan({ db, io: realtime.io, logger, config });
 app.locals.realtime.io = realtime.io;
+app.locals.realtime.wakeWebhookWorker = webhookWorker.wake;
 const imports = startImports(db, config, logger);
 const orderEmails = startOrderNotifications({ db, config, mailer, logger });
 const chatRetention = startWebChatRetention({ db, config, logger });

@@ -30,7 +30,7 @@ The project `NexOps_AI` on GitHub is public today, so anyone can read the code. 
 
 The 30-day trial starts when you create the account, so do this when you are ready for the next steps.
 
-1. Create an account at aiven.io and a new **MySQL** service. Choose a region in or near **Singapore**, where the Render service will run.
+1. Create an account at aiven.io and a new **MySQL** service. Its region must be close to the `region` in `render.yaml` (Frankfurt, next to an Aiven database in Amsterdam). If you choose another region, change `render.yaml` to match before creating the site: far apart, each message takes many seconds longer.
 2. Wait until the service says _Running_. Its page shows **Connection information**.
 3. Download the **CA certificate** there and save it as `backend/aiven-ca.pem`.
 4. Copy `backend/.env.cloud.example` to `backend/.env.cloud` and fill in the host, port and password from the same page. Git ignores both files. Do not send the password to anyone or paste it into a chat.

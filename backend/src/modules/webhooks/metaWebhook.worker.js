@@ -136,11 +136,14 @@ export async function processMetaWebhookBatch({
  * Runs a restart-safe, bounded queue worker without overlapping polls.
  * New customer messages are handed to the AI auto-pilot in the background, so a slow AI
  * answer never holds up the queue; the auto-pilot itself checks whether it is turned on.
- * @returns {{ stop: () => void, drain: () => Promise<object>, idle: () => Promise<void> }}
+ * `wake` handles newly stored events at once; one that arrives during a pass gets another pass.
+ * @returns {{ stop: () => void, wake: () => void, drain: () => Promise<object>,
+ *   idle: () => Promise<void> }}
  */
 export function startMetaWebhookWorker({ db, io, logger, config, pollIntervalMs = 1000 }) {
   let active = false;
   let stopped = false;
+  let wakeAgain = false;
   let timer;
   const autopilotRuns = new Set();
   const onInbound = config?.ai?.configured
@@ -168,6 +171,10 @@ export function startMetaWebhookWorker({ db, io, logger, config, pollIntervalMs 
       return await processMetaWebhookBatch({ db, io, logger, config, onInbound });
     } finally {
       active = false;
+      if (wakeAgain) {
+        wakeAgain = false;
+        setImmediate(poll);
+      }
     }
   };
   const poll = () => {
@@ -175,12 +182,20 @@ export function startMetaWebhookWorker({ db, io, logger, config, pollIntervalMs 
       logger?.error({ code: errorCode(error) }, 'Meta webhook queue poll failed');
     });
   };
+  const wake = () => {
+    if (active) {
+      wakeAgain = true;
+      return;
+    }
+    poll();
+  };
   timer = setInterval(poll, pollIntervalMs);
   timer.unref();
   poll();
 
   return {
     drain,
+    wake,
     async idle() {
       await Promise.allSettled([...autopilotRuns]);
     },

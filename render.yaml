@@ -4,7 +4,9 @@ services:
   - type: web
     name: nexops
     runtime: node
-    region: singapore
+    # Must be next to the database (Aiven, Amsterdam): one message needs dozens of queries in a row,
+    # so a far-away database adds many seconds. Render cannot change it after the service is made.
+    region: frankfurt
     # free sleeps when idle, which also pauses background work. Use a paid plan for real customers.
     plan: free
     branch: main
