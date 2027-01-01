@@ -38,6 +38,7 @@ export const SECTION_ACCESS = {
   finance: ['owner', 'manager'],
   analytics: ['owner', 'manager', 'viewer'],
   team: ['owner', 'manager'],
+  automations: ['owner'],
   integrations: ['owner'],
   settings: ['owner'],
 };

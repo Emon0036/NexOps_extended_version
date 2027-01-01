@@ -12,11 +12,20 @@ import { healthRoutes } from './modules/health/health.routes.js';
 import { messengerRoutes } from './modules/messenger/messenger.routes.js';
 import { metaOAuthRoutes } from './modules/metaOAuth/metaOAuth.routes.js';
 import { aiRoutes } from './modules/ai/ai.routes.js';
+import { copilotToolRoutes } from './modules/ai/copilotTools.routes.js';
+import { orderDraftRoutes } from './modules/ai/orderDraft.routes.js';
+import { automationRoutes } from './modules/automations/automations.routes.js';
+import { courierRoutes } from './modules/couriers/couriers.routes.js';
+import { crmRoutes } from './modules/crm/crm.routes.js';
+import { forecastingRoutes } from './modules/forecasting/forecasting.routes.js';
 import { mediaRoutes } from './modules/media/media.routes.js';
 import { operationsRoutes } from './modules/operations/operations.routes.js';
 import { recordsRoutes } from './modules/records/records.routes.js';
+import { retentionRoutes } from './modules/retention/retention.routes.js';
+import { security30Routes } from './modules/security/security30.routes.js';
 import { storeAccountRoutes } from './modules/storeAccounts/accounts.routes.js';
 import { storefrontRoutes } from './modules/storefront/storefront.routes.js';
+import { supplierRoutes } from './modules/suppliers/suppliers.routes.js';
 import { emailRoutes } from './modules/email/email.routes.js';
 import { paymentRoutes } from './modules/payments/payments.routes.js';
 import { promotionRoutes } from './modules/promotions/promotions.routes.js';
@@ -51,6 +60,15 @@ export function apiRouteDefinitions(deps) {
     ...messengerRoutes(deps),
     ...metaOAuthRoutes(deps),
     ...aiRoutes(deps),
+    ...copilotToolRoutes(deps),
+    ...orderDraftRoutes(deps),
+    ...courierRoutes(deps),
+    ...crmRoutes(deps),
+    ...automationRoutes(deps),
+    ...forecastingRoutes(deps),
+    ...supplierRoutes(deps),
+    ...retentionRoutes(deps),
+    ...security30Routes(deps),
     ...storefrontRoutes(deps),
     ...storeAccountRoutes(deps),
     ...paymentRoutes(deps),

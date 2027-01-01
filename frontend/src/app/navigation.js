@@ -12,6 +12,7 @@ import {
   Users,
   UsersRound,
   Wallet,
+  Zap,
 } from 'lucide-react';
 
 /**
@@ -45,6 +46,7 @@ export const NAV_GROUPS = [
   {
     title: 'Management',
     items: [
+      { section: 'automations', label: 'Automations', icon: Zap },
       { section: 'team', label: 'Team', icon: UsersRound },
       { section: 'integrations', label: 'Integrations', icon: Plug },
       { section: 'settings', label: 'Settings', icon: Settings },

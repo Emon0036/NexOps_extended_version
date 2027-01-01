@@ -20,14 +20,17 @@ export async function findProduct(db, businessId, id) {
 export async function insertProduct(db, businessId, input) {
   const [r] = await db.execute(
     `INSERT INTO products
-    (business_id,name,sku,category,description,price,cost,stock_qty,low_stock_at,status)
-    VALUES (?,?,?,?,?,?,?,?,?,?)`,
+    (business_id,name,sku,barcode,category,brand,description,size_guide,price,cost,stock_qty,low_stock_at,status)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [
       businessId,
       input.name,
       input.sku,
+      input.barcode ?? null,
       input.category ?? null,
+      input.brand ?? null,
       input.description ?? null,
+      input.sizeGuide ?? null,
       input.price,
       input.cost ?? null,
       input.stockQty ?? 0,
@@ -41,8 +44,11 @@ export async function updateProduct(db, businessId, id, input) {
   const map = {
     name: 'name',
     sku: 'sku',
+    barcode: 'barcode',
     category: 'category',
+    brand: 'brand',
     description: 'description',
+    sizeGuide: 'size_guide',
     price: 'price',
     cost: 'cost',
     stockQty: 'stock_qty',

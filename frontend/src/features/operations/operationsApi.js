@@ -7,6 +7,22 @@ export const createProduct = (businessId, body) =>
   apiRequest(`${base(businessId)}/products`, { method: 'POST', body });
 export const updateProduct = (businessId, id, body) =>
   apiRequest(`${base(businessId)}/products/${id}`, { method: 'PATCH', body });
+export const duplicateProduct = (businessId, id) =>
+  apiRequest(`${base(businessId)}/products/${id}/duplicate`, { method: 'POST', body: {} });
+export const generateVariantMatrix = (businessId, body) =>
+  apiRequest(`${base(businessId)}/products/variants/generate`, { method: 'POST', body });
+export const bulkEditProducts = (businessId, body) =>
+  apiRequest(`${base(businessId)}/products/bulk`, { method: 'PATCH', body });
+export const importProductsCsv = (businessId, csv) =>
+  apiRequest(`${base(businessId)}/products/import-csv`, { method: 'POST', body: { csv } });
+export const getProductBundle = (businessId, id, signal) =>
+  apiRequest(`${base(businessId)}/products/${id}/bundle`, { signal });
+export const saveProductBundle = (businessId, id, items) =>
+  apiRequest(`${base(businessId)}/products/${id}/bundle`, { method: 'PUT', body: { items } });
+export const getProductLabel = (businessId, id, signal) =>
+  apiRequest(`${base(businessId)}/products/${id}/label`, { signal });
+export const listRestockAlerts = (businessId, signal) =>
+  apiRequest(`${base(businessId)}/products/restock-alerts`, { signal });
 export const listInventory = (businessId, signal, alerts = false) =>
   apiRequest(`${base(businessId)}/inventory` + (alerts ? '?status=alerts' : ''), { signal });
 export const getInventoryAlerts = (businessId, signal) =>

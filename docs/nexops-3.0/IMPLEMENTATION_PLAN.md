@@ -1,0 +1,24 @@
+# NexOps AI 3.0 — Dependency-Aware Implementation Plan
+
+## Execution Sequence
+
+| Phase  | Goal                                                                                                                                                                          | Dependencies     | Migration                    |
+| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- | ---------------------------- |
+| **00** | Baseline audit, Git/test verification, `docs/nexops-3.0/` scaffold                                                                                                            | None             | None                         |
+| **01** | Verify & complete Claude Code's payments, email, product restore, fix flaky test timeout                                                                                      | Phase 00         | None                         |
+| **02** | Product variants matrix, bundles/combos (derived stock), CSV import/export, barcodes/QR labels, storefront comparison/size guide/price-range/back-in-stock                    | Phase 01         | `0037`                       |
+| **03** | Order lifecycle (`packed`), downloadable PDF invoices (A4 + thermal) + email invoice, exchange requests, enhanced timeline                                                    | Phase 02         | `0038`                       |
+| **04** | Modular Bangladesh courier integrations (Pathao, Steadfast, RedX, Manual, Simulation adapter), consignments, COD settlement                                                   | Phase 03         | `0039`                       |
+| **05** | CRM 360 customer profiles, configurable segments, tags, explainable human-in-the-loop order risk review                                                                       | Phase 03         | `0040`                       |
+| **06** | **FLAGSHIP**: AI-Assisted Messenger Order Creation (intent classification, structured draft extraction, validation, Inbox Order Draft panel, staff confirm → `placeOrder`)    | Phase 02, 03     | `0041`                       |
+| **07** | **FLAGSHIP**: AI Business Copilot 3.0 (10 modular analytics tools, multi-business comparison, conversation history, charts, exportable reports)                               | Phase 05         | `0042`                       |
+| **08** | Intelligent AI Sales Assistant (conversational recommendations, variant/discount queries, intent classification, enhanced handoff & prompt-injection guards)                  | Phase 02, 06     | None                         |
+| **09** | No-Code Automation Center (`WHEN → IF → THEN` rule builder, 8 default templates, cooldowns, dry-run, execution history)                                                       | Phase 03, 04, 05 | `0043`                       |
+| **10** | Advanced Business Finance (full P&L formula breakdown, ad/courier/fee expense categories) & Supplier Management (directory, POs, stock receiving, supplier payments, returns) | Phase 03, 04     | `0044`                       |
+| **11** | Machine Learning Demand Forecasting (MA, WMA, Exponential Smoothing, Seasonal baseline, chronological validation with MAE/WAPE/bias, stockout & reorder alerts)               | Phase 02, 10     | None                         |
+| **12** | Customer Retention & Marketing (Loyalty points & redemptions, enhanced coupon rules, consent-aware abandoned cart recovery, newsletter campaigns)                             | Phase 01, 05     | `0045`                       |
+| **13** | Advanced Security (Optional TOTP 2FA + backup codes, active session management, logout all devices, login notifications, 6-role authorization matrix tests)                   | Phase 01         | `0046`                       |
+| **14** | Performance Optimization & Responsive UI Sweep (query/index review, N+1 audit, viewport 360–1440px light/dark check)                                                          | Phase 02–13      | Optional index migration     |
+| **15** | SaaS Commercialization Foundation (Plans & configurable entitlements behind feature flag, disabled by default)                                                                | Phase 13         | Included in `0046` or `0047` |
+| **16** | Complete QA Regression Suite (unit, DB integration, frontend, lint, build, 8 E2E scenarios)                                                                                   | Phase 01–15      | None                         |
+| **17** | Final Documentation, ERD, Mermaid Diagrams, Summit Demo Guide & Release Checklist                                                                                             | Phase 16         | None                         |

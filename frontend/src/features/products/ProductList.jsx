@@ -1,8 +1,13 @@
-import { Package } from 'lucide-react';
+import { Barcode, Copy, Package } from 'lucide-react';
 import { useState } from 'react';
 import { useBusiness } from '../../app/businessContext.js';
 import { describeAuthError } from '../auth/authErrors.js';
-import { createProduct, listProducts, updateProduct } from '../operations/operationsApi.js';
+import {
+  createProduct,
+  duplicateProduct,
+  listProducts,
+  updateProduct,
+} from '../operations/operationsApi.js';
 import { useResource } from '../../shared/lib/useResource.js';
 import { formatBDT } from '../../shared/lib/format.js';
 import { Badge } from '../../shared/ui/Badge.jsx';
@@ -13,6 +18,7 @@ import { Pagination } from '../../shared/ui/Pagination.jsx';
 import { EmptyState, ErrorState, Skeleton } from '../../shared/ui/states.jsx';
 import { td, th, tr } from '../../shared/ui/table.js';
 import { useToast } from '../../shared/ui/Toast.jsx';
+import { ProductLabelModal } from './ProductToolsModal.jsx';
 
 /** Archive or Restore: both only change the status, through the normal product update. */
 const STATUS_CHANGES = {
@@ -62,16 +68,26 @@ function StatusDialog({ request, pending, onClose, onConfirm }) {
 }
 
 /** The catalog. `adding` opens the form above the list. */
-export function ProductList({ adding, onAdded }) {
+export function ProductList({ adding, onAdded, reloadKey = 0 }) {
   const { business, role } = useBusiness();
   const { toast } = useToast();
   const [page, setPage] = useState(1);
-  const resource = useResource(`products:${business.id}:${page}`, (signal) =>
+  const [labelId, setLabelId] = useState(null);
+  const resource = useResource(`products:${business.id}:${page}:${reloadKey}`, (signal) =>
     listProducts(business.id, signal, page),
   );
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({ name: '', sku: '', category: '', price: '', stockQty: '0' });
   const canWrite = ['owner', 'manager'].includes(role);
+  const duplicate = async (p) => {
+    try {
+      const res = await duplicateProduct(business.id, p.id);
+      toast({ title: 'Product duplicated', body: res.product?.name ?? p.name });
+      resource.reload();
+    } catch (error) {
+      toast({ title: describeAuthError(error).message, tone: 'error' });
+    }
+  };
   const submit = async (e) => {
     e.preventDefault();
     setSaving(true);
@@ -218,23 +234,41 @@ export function ProductList({ adding, onAdded }) {
                     </td>
                     {canWrite && (
                       <td className={td}>
-                        {p.status === 'archived' ? (
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <Button
                             size="xs"
-                            aria-label={`Restore ${p.name}`}
-                            onClick={() => setRequest({ product: p, action: 'restore' })}
+                            icon={<Barcode />}
+                            aria-label={`Barcode label for ${p.name}`}
+                            onClick={() => setLabelId(p.id)}
                           >
-                            Restore
+                            Label
                           </Button>
-                        ) : (
                           <Button
                             size="xs"
-                            aria-label={`Archive ${p.name}`}
-                            onClick={() => setRequest({ product: p, action: 'archive' })}
+                            icon={<Copy />}
+                            aria-label={`Duplicate ${p.name}`}
+                            onClick={() => duplicate(p)}
                           >
-                            Archive
+                            Copy
                           </Button>
-                        )}
+                          {p.status === 'archived' ? (
+                            <Button
+                              size="xs"
+                              aria-label={`Restore ${p.name}`}
+                              onClick={() => setRequest({ product: p, action: 'restore' })}
+                            >
+                              Restore
+                            </Button>
+                          ) : (
+                            <Button
+                              size="xs"
+                              aria-label={`Archive ${p.name}`}
+                              onClick={() => setRequest({ product: p, action: 'archive' })}
+                            >
+                              Archive
+                            </Button>
+                          )}
+                        </div>
                       </td>
                     )}
                   </tr>
@@ -258,6 +292,11 @@ export function ProductList({ adding, onAdded }) {
         pending={changing}
         onClose={() => setRequest(null)}
         onConfirm={changeStatus}
+      />
+      <ProductLabelModal
+        productId={labelId}
+        businessId={business.id}
+        onClose={() => setLabelId(null)}
       />
     </>
   );

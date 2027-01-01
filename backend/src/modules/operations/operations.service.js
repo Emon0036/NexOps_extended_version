@@ -26,13 +26,22 @@ function product(row) {
     id: String(row.id),
     name: row.name,
     sku: row.sku,
+    barcode: row.barcode ?? null,
     category: row.category,
+    brand: row.brand ?? null,
     description: row.description,
+    sizeGuide: row.size_guide ?? null,
     price: row.price,
     cost: row.cost,
     stockQty: Number(row.stock_qty),
     lowStockAt: Number(row.low_stock_at),
     status: row.status,
+    productType: row.product_type ?? 'simple',
+    familyId: row.family_id ? String(row.family_id) : null,
+    variantOptions:
+      typeof row.variant_options === 'string'
+        ? JSON.parse(row.variant_options)
+        : (row.variant_options ?? null),
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
   };
@@ -375,8 +384,9 @@ export async function getOrder(db, m, id) {
 }
 const allowed = {
   pending: new Set(['confirmed', 'cancelled']),
-  confirmed: new Set(['processing', 'cancelled']),
-  processing: new Set(['shipped', 'cancelled']),
+  confirmed: new Set(['processing', 'packed', 'cancelled']),
+  processing: new Set(['packed', 'shipped', 'cancelled']),
+  packed: new Set(['shipped', 'cancelled']),
   shipped: new Set(['delivered', 'returned']),
   delivered: new Set(['returned']),
   cancelled: new Set(),
@@ -655,7 +665,7 @@ export async function setLinePacked(db, m, actor, itemId, packed) {
     if (Boolean(line.packed_at) === packed) return;
     // Same first lock as every other change to an order.
     const { status } = await repo.lockOrder(conn, line.business_id, line.order_id);
-    if (!['pending', 'confirmed', 'processing'].includes(status))
+    if (!['pending', 'confirmed', 'processing', 'packed'].includes(status))
       throw new AppError(409, 'ORDER_CLOSED', `This order is already ${status}.`);
     await repo.setLinePacked(conn, itemId, packed);
     await insertAuditLog(conn, {

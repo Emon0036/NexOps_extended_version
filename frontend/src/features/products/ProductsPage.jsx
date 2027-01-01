@@ -1,4 +1,4 @@
-import { Plus } from 'lucide-react';
+import { Layers, Plus, Upload } from 'lucide-react';
 import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useBusiness } from '../../app/businessContext.js';
@@ -10,6 +10,7 @@ import { DefectiveProducts } from '../records/DefectiveProducts.jsx';
 import { DownloadButton } from '../records/DownloadButton.jsx';
 import { SoldProducts } from '../records/SoldProducts.jsx';
 import { ProductList } from './ProductList.jsx';
+import { CsvImportModal, VariantMatrixModal } from './ProductToolsModal.jsx';
 
 const VIEWS = [
   { value: 'products', label: 'All products' },
@@ -24,12 +25,16 @@ const DESCRIPTIONS = {
 };
 
 export default function ProductsPage() {
-  const { role } = useBusiness();
+  const { business, role } = useBusiness();
   const [params, setParams] = useSearchParams();
   const [adding, setAdding] = useState(false);
+  const [variantModal, setVariantModal] = useState(false);
+  const [csvModal, setCsvModal] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
   const period = usePeriod();
   const canWrite = ['owner', 'manager'].includes(role);
   const view = (canWrite && VIEWS.find((v) => v.value === params.get('view'))?.value) || 'products';
+  const refresh = () => setReloadKey((k) => k + 1);
   return (
     <>
       <PageHeader
@@ -40,6 +45,12 @@ export default function ProductsPage() {
             <>
               {view === 'products' && (
                 <>
+                  <Button size="sm" icon={<Layers />} onClick={() => setVariantModal(true)}>
+                    Variants
+                  </Button>
+                  <Button size="sm" icon={<Upload />} onClick={() => setCsvModal(true)}>
+                    Import CSV
+                  </Button>
                   <DownloadButton kind="products" />
                   <Button
                     size="sm"
@@ -79,9 +90,27 @@ export default function ProductsPage() {
           }}
         />
       )}
-      {view === 'products' && <ProductList adding={adding} onAdded={() => setAdding(false)} />}
+      {view === 'products' && (
+        <ProductList adding={adding} onAdded={() => setAdding(false)} reloadKey={reloadKey} />
+      )}
       {view === 'sold' && <SoldProducts period={period} />}
       {view === 'defective' && <DefectiveProducts period={period} />}
+      {canWrite && (
+        <>
+          <VariantMatrixModal
+            open={variantModal}
+            onClose={() => setVariantModal(false)}
+            businessId={business.id}
+            onCreated={refresh}
+          />
+          <CsvImportModal
+            open={csvModal}
+            onClose={() => setCsvModal(false)}
+            businessId={business.id}
+            onImported={refresh}
+          />
+        </>
+      )}
     </>
   );
 }

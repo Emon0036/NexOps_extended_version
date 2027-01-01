@@ -12,6 +12,7 @@ const FOUNDATION_TABLES = [
   'ai_settings',
   'ai_usage',
   'audit_logs',
+  'back_in_stock_alerts',
   'business_invitations',
   'business_members',
   'businesses',
@@ -50,6 +51,7 @@ const FOUNDATION_TABLES = [
   'order_request_items',
   'order_requests',
   'orders',
+  'product_bundle_items',
   'product_families',
   'product_images',
   'product_questions',
@@ -138,7 +140,7 @@ describe('repository migrations on a fresh database', () => {
 
   it('are safe to re-run: nothing is applied twice', async () => {
     const rerun = await runMigrations(pool);
-    expect(rerun).toEqual({ applied: [], pending: [], alreadyApplied: 36 });
+    expect(rerun).toEqual({ applied: [], pending: [], alreadyApplied: 37 });
     const status = await runMigrations(pool, { dryRun: true });
     expect(status.pending).toEqual([]);
   });
@@ -146,9 +148,9 @@ describe('repository migrations on a fresh database', () => {
   it('serialize concurrent runs with the migration lock', async () => {
     await resetTestDatabase(pool);
     const [first, second] = await Promise.all([runMigrations(pool), runMigrations(pool)]);
-    expect(first.applied.length + second.applied.length).toBe(36);
+    expect(first.applied.length + second.applied.length).toBe(37);
     const [[{ count }]] = await pool.query('SELECT COUNT(*) AS count FROM schema_migrations');
-    expect(Number(count)).toBe(36);
+    expect(Number(count)).toBe(37);
   });
 
   it('create InnoDB utf8mb4 tables only', async () => {
@@ -181,6 +183,9 @@ describe('repository migrations on a fresh database', () => {
       { name: 'fk_ai_usage_user', onDelete: 'SET NULL' },
       { name: 'fk_audit_logs_actor', onDelete: 'SET NULL' },
       { name: 'fk_audit_logs_business', onDelete: 'RESTRICT' },
+      { name: 'fk_bundle_business', onDelete: 'RESTRICT' },
+      { name: 'fk_bundle_component', onDelete: 'RESTRICT' },
+      { name: 'fk_bundle_parent', onDelete: 'CASCADE' },
       { name: 'fk_business_invitations_business', onDelete: 'RESTRICT' },
       { name: 'fk_business_invitations_inviter', onDelete: 'RESTRICT' },
       { name: 'fk_business_invitations_responder', onDelete: 'RESTRICT' },
@@ -259,6 +264,8 @@ describe('repository migrations on a fresh database', () => {
       { name: 'fk_promotion_redemptions_promotion', onDelete: 'RESTRICT' },
       { name: 'fk_promotion_targets_promotion', onDelete: 'CASCADE' },
       { name: 'fk_promotions_business', onDelete: 'RESTRICT' },
+      { name: 'fk_restock_business', onDelete: 'RESTRICT' },
+      { name: 'fk_restock_product', onDelete: 'CASCADE' },
       { name: 'fk_revision_media_media', onDelete: 'RESTRICT' },
       { name: 'fk_revision_media_revision', onDelete: 'CASCADE' },
       { name: 'fk_sessions_user', onDelete: 'CASCADE' },
@@ -309,6 +316,8 @@ describe('repository migrations on a fresh database', () => {
       'ai_settings.PRIMARY',
       'ai_usage.PRIMARY',
       'audit_logs.PRIMARY',
+      'back_in_stock_alerts.PRIMARY',
+      'back_in_stock_alerts.uq_restock_alert',
       'business_invitations.PRIMARY',
       'business_invitations.uq_business_invitations_pending',
       'business_members.PRIMARY',
@@ -392,6 +401,8 @@ describe('repository migrations on a fresh database', () => {
       'orders.uq_orders_business_number',
       'orders.uq_orders_business_request',
       'orders.uq_orders_tracking_token',
+      'product_bundle_items.PRIMARY',
+      'product_bundle_items.uq_bundle_component',
       'product_families.PRIMARY',
       'product_families.uq_product_families_business_id',
       'product_images.PRIMARY',
@@ -402,6 +413,7 @@ describe('repository migrations on a fresh database', () => {
       'product_reviews.uq_product_reviews_business_id',
       'product_reviews.uq_product_reviews_order_item',
       'products.PRIMARY',
+      'products.uq_products_business_barcode',
       'products.uq_products_business_id',
       'products.uq_products_business_sku',
       'products.uq_products_business_slug',

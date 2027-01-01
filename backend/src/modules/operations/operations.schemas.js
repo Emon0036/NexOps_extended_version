@@ -26,8 +26,11 @@ const integer = z.coerce.number().int('Use a whole number.');
 export const productBody = z.strictObject({
   name: text(160, 'the product name'),
   sku: text(80, 'the SKU'),
+  barcode: optionalText(64).optional(),
   category: optionalText(80).optional(),
+  brand: optionalText(80).optional(),
   description: optionalText(2000).optional(),
+  sizeGuide: optionalText(4000).optional(),
   price: money,
   cost: money.optional(),
   stockQty: integer.min(0).optional(),
@@ -92,6 +95,7 @@ export const statusBody = z.strictObject({
     'pending',
     'confirmed',
     'processing',
+    'packed',
     'shipped',
     'delivered',
     'cancelled',
@@ -102,6 +106,9 @@ export const statusBody = z.strictObject({
   // Only used when the order is returned.
   returnReason: z.enum(RETURN_REASONS).optional(),
   note: optionalText(300).optional(),
+});
+export const invoiceQuery = z.strictObject({
+  format: z.enum(['a4', 'thermal']).optional().default('a4'),
 });
 export const PAYMENT_STATUSES = ['pending', 'paid', 'cod', 'void', 'refunded'];
 export const paymentBody = z.strictObject({

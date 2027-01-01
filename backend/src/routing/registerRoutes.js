@@ -23,6 +23,7 @@ export const PUBLIC_ROUTES = Object.freeze([
   'GET /storefronts/:slug/products',
   'GET /storefronts/:slug/facets',
   'GET /storefronts/:slug/products/:productSlug',
+  'POST /storefronts/:slug/products/:productSlug/restock-alert',
   // Guest checkout: Origin + CSRF checked app-wide; tenant from the published slug.
   'POST /storefronts/:slug/checkout/quote',
   'POST /storefronts/:slug/orders',

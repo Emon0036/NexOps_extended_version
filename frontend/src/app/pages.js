@@ -29,6 +29,7 @@ export const sectionPages = {
   inventory: lazy(() => import('../features/inventory/InventoryPage.jsx')),
   finance: lazy(() => import('../features/finance/FinancePage.jsx')),
   analytics: lazy(() => import('../features/analytics/AnalyticsPage.jsx')),
+  automations: lazy(() => import('../features/automations/AutomationsPage.jsx')),
   team: lazy(() => import('../features/team/TeamPage.jsx')),
   integrations: lazy(() => import('../features/integrations/IntegrationsPage.jsx')),
   settings: lazy(() => import('../features/settings/SettingsPage.jsx')),

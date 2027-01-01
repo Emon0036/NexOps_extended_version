@@ -78,6 +78,16 @@ describe('loadMigrations', () => {
       '0034_add_messenger_scan_mode',
       '0035_add_unknown_delivery_review',
       '0036_payments_and_email',
+      '0037_products_advanced',
+      '0038_orders_invoices_exchanges',
+      '0039_couriers',
+      '0040_crm_segments_risk',
+      '0041_messenger_order_drafts',
+      '0042_copilot_conversations',
+      '0043_automation_center',
+      '0044_finance_suppliers',
+      '0045_retention_loyalty',
+      '0046_security_2fa_entitlements',
     ]);
     for (const migration of migrations) {
       expect(migration.checksum).toMatch(/^[0-9a-f]{64}$/);

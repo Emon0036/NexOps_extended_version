@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import {
   adjustmentBody,
   analyticsQuery,
@@ -10,6 +11,7 @@ import {
   expenseBody,
   expenseListQuery,
   fulfillmentQuery,
+  invoiceQuery,
   listQuery,
   orderListQuery,
   movementQuery,
@@ -24,13 +26,26 @@ import {
   returnsBody,
   statusBody,
 } from './operations.schemas.js';
+import {
+  bulkEditBody,
+  bundleBody,
+  csvImportBody,
+  restockAlertBody,
+  variantMatrixBody,
+} from './productAdvanced.schemas.js';
+import * as productAdv from './productAdvanced.service.js';
+import * as invoiceService from './invoice.service.js';
 import * as service from './operations.service.js';
 import * as requests from './orderRequests.service.js';
 
 const actor = (req) => ({ userId: req.auth.userId, requestId: req.id });
+const slugProductParams = z.strictObject({
+  slug: z.string().min(1).max(60),
+  productSlug: z.string().min(1).max(160),
+});
 
-/** @param {{ db: import('mysql2/promise').Pool }} deps */
-export function operationsRoutes({ db }) {
+/** @param {{ db: import('mysql2/promise').Pool, config?: import('../../config/env.js').AppConfig }} deps */
+export function operationsRoutes({ db, config }) {
   return [
     {
       method: 'get',
@@ -62,6 +77,141 @@ export function operationsRoutes({ db }) {
         res.status(201).json({
           product: await service.createProduct(db, req.membership, actor(req), req.valid.body),
         });
+      },
+    },
+    {
+      method: 'post',
+      path: '/businesses/:businessId/products/variants/generate',
+      access: 'business',
+      capability: 'products.write',
+      schemas: { params: businessParams, body: variantMatrixBody },
+      async handler(req, res) {
+        res
+          .status(201)
+          .json(
+            await productAdv.generateVariantMatrix(db, req.membership, actor(req), req.valid.body),
+          );
+      },
+    },
+    {
+      method: 'patch',
+      path: '/businesses/:businessId/products/bulk',
+      access: 'business',
+      capability: 'products.write',
+      schemas: { params: businessParams, body: bulkEditBody },
+      async handler(req, res) {
+        res.json(await productAdv.bulkEditProducts(db, req.membership, actor(req), req.valid.body));
+      },
+    },
+    {
+      method: 'post',
+      path: '/businesses/:businessId/products/import-csv',
+      access: 'business',
+      capability: 'products.write',
+      schemas: { params: businessParams, body: csvImportBody },
+      async handler(req, res) {
+        res
+          .status(201)
+          .json(
+            await productAdv.importProductsCsv(db, req.membership, actor(req), req.valid.body.csv),
+          );
+      },
+    },
+    {
+      method: 'get',
+      path: '/businesses/:businessId/products/export-csv',
+      access: 'business',
+      capability: 'products.read',
+      schemas: { params: businessParams },
+      async handler(req, res) {
+        const csv = await productAdv.exportProductsCsv(db, req.membership);
+        res
+          .set('Content-Type', 'text/csv; charset=utf-8')
+          .set('Content-Disposition', 'attachment; filename="products.csv"')
+          .send(csv);
+      },
+    },
+    {
+      method: 'get',
+      path: '/businesses/:businessId/products/restock-alerts',
+      access: 'business',
+      capability: 'inventory.read',
+      schemas: { params: businessParams },
+      async handler(req, res) {
+        res.json(await productAdv.listRestockAlerts(db, req.membership));
+      },
+    },
+    {
+      method: 'post',
+      path: '/businesses/:businessId/products/:id/duplicate',
+      access: 'business',
+      capability: 'products.write',
+      schemas: { params: resourceParams },
+      async handler(req, res) {
+        res.status(201).json({
+          product: await productAdv.duplicateProduct(
+            db,
+            req.membership,
+            actor(req),
+            req.valid.params.id,
+          ),
+        });
+      },
+    },
+    {
+      method: 'get',
+      path: '/businesses/:businessId/products/:id/bundle',
+      access: 'business',
+      capability: 'products.read',
+      schemas: { params: resourceParams },
+      async handler(req, res) {
+        res.json(await productAdv.getBundle(db, req.membership, req.valid.params.id));
+      },
+    },
+    {
+      method: 'put',
+      path: '/businesses/:businessId/products/:id/bundle',
+      access: 'business',
+      capability: 'products.write',
+      schemas: { params: resourceParams, body: bundleBody },
+      async handler(req, res) {
+        res.json(
+          await productAdv.saveBundle(
+            db,
+            req.membership,
+            actor(req),
+            req.valid.params.id,
+            req.valid.body.items,
+          ),
+        );
+      },
+    },
+    {
+      method: 'get',
+      path: '/businesses/:businessId/products/:id/label',
+      access: 'business',
+      capability: 'products.read',
+      schemas: { params: resourceParams },
+      async handler(req, res) {
+        res.json(await productAdv.getProductLabel(db, config, req.membership, req.valid.params.id));
+      },
+    },
+    {
+      method: 'post',
+      path: '/storefronts/:slug/products/:productSlug/restock-alert',
+      access: 'public',
+      schemas: { params: slugProductParams, body: restockAlertBody },
+      async handler(req, res) {
+        res
+          .status(201)
+          .json(
+            await productAdv.subscribeRestockAlert(
+              db,
+              req.valid.params.slug,
+              req.valid.params.productSlug,
+              req.valid.body.email,
+            ),
+          );
       },
     },
     {
@@ -220,6 +370,54 @@ export function operationsRoutes({ db }) {
       schemas: { params: resourceParams },
       async handler(req, res) {
         res.json({ order: await service.getOrder(db, req.membership, req.valid.params.id) });
+      },
+    },
+    {
+      method: 'get',
+      path: '/businesses/:businessId/orders/:id/invoice',
+      access: 'business',
+      capability: 'orders.read',
+      schemas: { params: resourceParams },
+      async handler(req, res) {
+        res.json({
+          invoice: await invoiceService.getInvoiceData(db, req.membership, req.valid.params.id),
+        });
+      },
+    },
+    {
+      method: 'get',
+      path: '/businesses/:businessId/orders/:id/invoice.pdf',
+      access: 'business',
+      capability: 'orders.read',
+      schemas: { params: resourceParams, query: invoiceQuery },
+      async handler(req, res) {
+        const { filename, buffer } = await invoiceService.downloadInvoicePdf(
+          db,
+          req.membership,
+          req.valid.params.id,
+          req.valid.query.format,
+        );
+        res
+          .set('Content-Type', 'application/pdf')
+          .set('Content-Disposition', `attachment; filename="${filename}"`)
+          .send(buffer);
+      },
+    },
+    {
+      method: 'post',
+      path: '/businesses/:businessId/orders/:id/invoice/email',
+      access: 'business',
+      capability: 'orders.write',
+      schemas: { params: resourceParams },
+      async handler(req, res) {
+        res.json(
+          await invoiceService.recordInvoiceEmailed(
+            db,
+            req.membership,
+            actor(req),
+            req.valid.params.id,
+          ),
+        );
       },
     },
     {
