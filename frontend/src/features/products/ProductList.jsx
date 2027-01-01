@@ -1,19 +1,70 @@
 import { Package } from 'lucide-react';
 import { useState } from 'react';
 import { useBusiness } from '../../app/businessContext.js';
+import { describeAuthError } from '../auth/authErrors.js';
 import { createProduct, listProducts, updateProduct } from '../operations/operationsApi.js';
 import { useResource } from '../../shared/lib/useResource.js';
 import { formatBDT } from '../../shared/lib/format.js';
 import { Badge } from '../../shared/ui/Badge.jsx';
 import { Button } from '../../shared/ui/Button.jsx';
 import { Card } from '../../shared/ui/Card.jsx';
+import { Modal } from '../../shared/ui/Dialog.jsx';
 import { Pagination } from '../../shared/ui/Pagination.jsx';
 import { EmptyState, ErrorState, Skeleton } from '../../shared/ui/states.jsx';
 import { td, th, tr } from '../../shared/ui/table.js';
+import { useToast } from '../../shared/ui/Toast.jsx';
+
+/** Archive or Restore: both only change the status, through the normal product update. */
+const STATUS_CHANGES = {
+  archive: {
+    status: 'archived',
+    label: 'Archive',
+    title: 'Archive product',
+    desc: (name) => `${name} can no longer be sold and leaves your online store.`,
+    body: 'Its details, stock, images, variants and prices are kept. You can restore it at any time.',
+    done: 'Product archived',
+  },
+  restore: {
+    status: 'active',
+    label: 'Restore',
+    title: 'Restore product',
+    desc: (name) => `${name} becomes active and can be sold again.`,
+    body: 'Its details, stock, images, variants and prices stay as they were. If it was shown in your online store before, it appears there again.',
+    done: 'Product restored',
+  },
+};
+
+function StatusDialog({ request, pending, onClose, onConfirm }) {
+  const change = request && STATUS_CHANGES[request.action];
+  return (
+    <Modal
+      open={Boolean(request)}
+      onClose={onClose}
+      title={change?.title ?? ''}
+      desc={change?.desc(request.product.name)}
+      size="sm"
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button
+            variant={request?.action === 'archive' ? 'danger' : 'primary'}
+            loading={pending}
+            onClick={onConfirm}
+          >
+            {change?.label}
+          </Button>
+        </>
+      }
+    >
+      <p className="text-[13px] text-muted">{change?.body}</p>
+    </Modal>
+  );
+}
 
 /** The catalog. `adding` opens the form above the list. */
 export function ProductList({ adding, onAdded }) {
   const { business, role } = useBusiness();
+  const { toast } = useToast();
   const [page, setPage] = useState(1);
   const resource = useResource(`products:${business.id}:${page}`, (signal) =>
     listProducts(business.id, signal, page),
@@ -38,9 +89,22 @@ export function ProductList({ adding, onAdded }) {
       setSaving(false);
     }
   };
-  const archive = async (product) => {
-    await updateProduct(business.id, product.id, { status: 'archived' });
-    resource.reload();
+  const [request, setRequest] = useState(null);
+  const [changing, setChanging] = useState(false);
+  const changeStatus = async () => {
+    const { product, action } = request;
+    const { status, done } = STATUS_CHANGES[action];
+    setChanging(true);
+    try {
+      await updateProduct(business.id, product.id, { status });
+      setRequest(null);
+      toast({ title: done, body: product.name });
+      resource.reload();
+    } catch (error) {
+      toast({ title: describeAuthError(error).message, tone: 'error' });
+    } finally {
+      setChanging(false);
+    }
   };
   return (
     <>
@@ -154,8 +218,20 @@ export function ProductList({ adding, onAdded }) {
                     </td>
                     {canWrite && (
                       <td className={td}>
-                        {p.status !== 'archived' && (
-                          <Button size="xs" onClick={() => archive(p)}>
+                        {p.status === 'archived' ? (
+                          <Button
+                            size="xs"
+                            aria-label={`Restore ${p.name}`}
+                            onClick={() => setRequest({ product: p, action: 'restore' })}
+                          >
+                            Restore
+                          </Button>
+                        ) : (
+                          <Button
+                            size="xs"
+                            aria-label={`Archive ${p.name}`}
+                            onClick={() => setRequest({ product: p, action: 'archive' })}
+                          >
                             Archive
                           </Button>
                         )}
@@ -177,6 +253,12 @@ export function ProductList({ adding, onAdded }) {
           )}
         </Card>
       )}
+      <StatusDialog
+        request={request}
+        pending={changing}
+        onClose={() => setRequest(null)}
+        onConfirm={changeStatus}
+      />
     </>
   );
 }

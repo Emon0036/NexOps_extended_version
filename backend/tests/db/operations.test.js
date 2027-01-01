@@ -91,6 +91,86 @@ describe('Phase 05 operations', () => {
     expect(duplicate.status).toBe(409);
   });
 
+  it('archives and restores a product without changing anything else', async () => {
+    const owner = await signIn('phase05Owner');
+    const created = await owner.post(api(`/businesses/${biz.a}/products`), {
+      name: 'Archive Me',
+      sku: 'ARCH-1',
+      category: 'Shirts',
+      description: 'Keep this text',
+      price: '990.00',
+      cost: '400.00',
+      stockQty: 7,
+      lowStockAt: 2,
+    });
+    const { id } = created.body.product;
+    const path = api(`/businesses/${biz.a}/products/${id}`);
+
+    // An image and a variant group, which the product form does not send.
+    const [media] = await pool.execute(
+      `INSERT INTO media_assets
+         (business_id, storage_key, mime_type, byte_size, width, height, sha256)
+       VALUES (?, ?, 'image/png', 10, 1, 1, ?)`,
+      [biz.a, `${'a'.repeat(32)}.png`, 'a'.repeat(64)],
+    );
+    await pool.execute(
+      'INSERT INTO product_images (business_id, product_id, media_id, position) VALUES (?,?,?,0)',
+      [biz.a, id, media.insertId],
+    );
+    const [family] = await pool.execute(
+      'INSERT INTO product_families (business_id, name, option_names) VALUES (?,?,?)',
+      [biz.a, 'Archive family', '["Size"]'],
+    );
+    await pool.execute(
+      `UPDATE products SET family_id=?, variant_options='{"Size":"M"}', variant_key='size=m',
+         slug='archive-me', storefront_visible=TRUE WHERE id=?`,
+      [family.insertId, id],
+    );
+    const snapshot = async () => {
+      const [[row]] = await pool.execute('SELECT * FROM products WHERE id=?', [id]);
+      const [images] = await pool.execute('SELECT * FROM product_images WHERE product_id=?', [id]);
+      const { status, updated_at: _updatedAt, ...kept } = row;
+      return { status, kept, images };
+    };
+    const before = await snapshot();
+    expect(before.images).toHaveLength(1);
+
+    for (const status of ['archived', 'active']) {
+      const changed = await owner.patch(path, { status });
+      expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+      expect(changed.body.product.status).toBe(status);
+      expect(await snapshot()).toEqual({ ...before, status });
+    }
+    const [logs] = await pool.execute(
+      "SELECT 1 FROM audit_logs WHERE business_id=? AND action='product.updated' AND resource_id=?",
+      [biz.a, id],
+    );
+    expect(logs).toHaveLength(2);
+
+    // Another business cannot change it, and an agent of this one is not allowed to.
+    const outside = await signIn('phase05Outside');
+    for (const businessId of [biz.a, biz.b]) {
+      const res = await outside.patch(api(`/businesses/${businessId}/products/${id}`), {
+        status: 'archived',
+      });
+      expect(res.status).toBe(404);
+    }
+    const agent = await signIn('phase05Agent');
+    const [[user]] = await pool.execute('SELECT id FROM users WHERE email=?', [
+      users.phase05Agent.email,
+    ]);
+    await pool.execute(
+      "INSERT INTO business_members (business_id,user_id,role,status) VALUES (?,?,'agent','active')",
+      [biz.a, user.id],
+    );
+    expect((await agent.patch(path, { status: 'archived' })).status).toBe(403);
+    expect((await snapshot()).status).toBe('active');
+    await pool.execute('DELETE FROM business_members WHERE business_id=? AND user_id=?', [
+      biz.a,
+      user.id,
+    ]);
+  });
+
   it('adjusts stock safely and refuses negative stock', async () => {
     const owner = await signIn('phase05Owner');
     const product = await owner.post(api(`/businesses/${biz.a}/products`), {
