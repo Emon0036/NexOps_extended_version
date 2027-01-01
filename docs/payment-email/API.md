@@ -11,7 +11,8 @@ business unless noted. A business you do not belong to answers 404.
 | `PUT /businesses/:id/storefront/payments`                   | Owner                   | Save all methods: `{ cod, methods }`                                |
 | `POST /businesses/:id/orders/:order/payments/:pay/review`   | Owner                   | `{ decision: "verified" }` or `{ decision: "rejected", reason, … }` |
 | `GET /businesses/:id/email-settings`                        | Team                    | Switches, status, usage, failed emails                              |
-| `PUT /businesses/:id/email-settings`                        | Owner                   | `{ language, footerNote, choices }`                                 |
+| `PUT /businesses/:id/email-settings`                        | Owner                   | `{ language, footerNote, choices, senderName, replyTo }`            |
+| `PUT /businesses/:id/email-settings/texts`                  | Owner                   | `{ template, language, subject, heading, message }`; `null` resets  |
 | `POST /businesses/:id/email-settings/address`               | Owner                   | `{ email }`, or `null` to use the owner's address                   |
 | `GET /businesses/:id/email-settings/preview`                | Team                    | `?template=confirmed&language=bn`                                   |
 | `POST /businesses/:id/email-settings/test`                  | Owner                   | Sends one test to the person who asked                              |

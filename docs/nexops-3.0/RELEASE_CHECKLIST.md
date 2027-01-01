@@ -25,7 +25,7 @@
 
 ## Remaining External Production Requirements (Not Yet Live-Verified)
 
-- [ ] Live Resend API key & verified sender domain (`RESEND_API_KEY`, `MAIL_FROM`)
+- [ ] Live Gmail API credentials with the Google app published (`GMAIL_*`, `MAIL_FROM`)
 - [ ] Live Groq API key (`GROQ_API_KEY`, `AI_MODEL`)
 - [ ] Meta App Review (`pages_messaging` Advanced Access) for public Facebook Pages
 - [ ] Live Pathao / Steadfast / RedX merchant API credentials

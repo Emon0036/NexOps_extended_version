@@ -33,12 +33,17 @@ services:
         value: database
       - key: REGISTRATION_MODE
         value: closed
-      # Email is off until MAIL_TRANSPORT is resend (docs/payment-email/RESEND_SETUP.md).
+      # Email goes out through the Gmail API (docs/email/GMAIL_SETUP.md). Set MAIL_TRANSPORT to gmail
+      # together with the values below it, or to disabled to send nothing.
       - key: MAIL_TRANSPORT
         sync: false
-      - key: RESEND_API_KEY
-        sync: false
       - key: MAIL_FROM
+        sync: false
+      - key: GMAIL_CLIENT_ID
+        sync: false
+      - key: GMAIL_CLIENT_SECRET
+        sync: false
+      - key: GMAIL_REFRESH_TOKEN
         sync: false
       - key: MAIL_FROM_NAME
         value: NexOps AI

@@ -10,5 +10,5 @@
 ## Recommended Next Steps for Owner / Next Session
 
 1. Run `npm run db:migrate` against your local `nexops_dev` database (after taking a backup) when ready to apply migrations `0037`–`0046` to your dev dataset.
-2. Provide live credentials in Render (`RESEND_API_KEY`, verified `MAIL_FROM`, `GROQ_API_KEY`, `AI_MODEL`, and optional courier merchant keys) when ready to move from simulation/outbox to live production.
+2. Provide live credentials in Render (`GMAIL_*`, `MAIL_FROM`, `GROQ_API_KEY`, `AI_MODEL`, and optional courier merchant keys) when ready to move from simulation/outbox to live production.
 3. Authorize `git push` to GitHub (`main`) to trigger GitHub Actions CI and Render auto-deploy.

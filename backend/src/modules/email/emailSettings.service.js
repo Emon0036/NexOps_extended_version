@@ -7,6 +7,7 @@ import { dispatch } from '../operations/notifications.service.js';
 import { loadStore } from './emailData.js';
 import { CHOICES } from './emailEvents.js';
 import { PREVIEWS, samplePreview } from './samples.js';
+import { EDITABLE, builtInText } from './templates.js';
 
 /** A store's email language, switches, alert address, and what happened to its recent emails. */
 
@@ -29,6 +30,7 @@ const EVENT_LABEL = {
   'owner:failures': 'Alert: failed emails',
   'team:invite': 'Team invitation',
   'notify:verify': 'Confirm alert address',
+  'newsletter:confirm': 'Newsletter confirmation',
   test: 'Test email',
 };
 const KIND_LABEL = {
@@ -37,7 +39,11 @@ const KIND_LABEL = {
   request: 'Answer to a request',
   owner: 'Alert: payment to check',
 };
-const label = (key) => EVENT_LABEL[key] ?? KIND_LABEL[key.split(':')[0]] ?? 'Email';
+const label = (key) =>
+  EVENT_LABEL[key] ??
+  (key.startsWith('owner:daily:') ? 'Daily summary' : KIND_LABEL[key.split(':')[0]]) ??
+  'Email';
+const parse = (value) => (typeof value === 'string' ? JSON.parse(value) : value);
 
 export async function getSettings({ db, config, mailer }, m, userId) {
   const [store, [[row]], [[me]], [[usage]], [failed]] = await Promise.all([
@@ -65,12 +71,16 @@ export async function getSettings({ db, config, mailer }, m, userId) {
   const reauthRequired =
     mailer.transport === 'gmail' &&
     (Boolean(mailer.status?.()?.reauthRequired) ||
-      failed.some((f) => f.outcome === 'GMAIL_REAUTH_REQUIRED'));
-  const providerName = { gmail: 'Gmail', resend: 'Resend' }[mailer.transport] ?? null;
+      // Only failures after the last success: older ones were fixed since.
+      failed.some(
+        (f) =>
+          f.outcome === 'GMAIL_REAUTH_REQUIRED' &&
+          (!usage.last_sent || f.finished_at > usage.last_sent),
+      ));
+  const providerName = mailer.transport === 'gmail' ? 'Gmail' : null;
   const deliveryStatus = reauthRequired
     ? 'reauth'
-    : ({ gmail: 'live', resend: 'live', outbox: 'local', memory: 'local' }[mailer.transport] ??
-      'off');
+    : ({ gmail: 'live', outbox: 'local', memory: 'local' }[mailer.transport] ?? 'off');
 
   return {
     // Which service is used and whether it is on; never its key, client secret or refresh token.
@@ -81,6 +91,10 @@ export async function getSettings({ db, config, mailer }, m, userId) {
     },
     language: store.brand.lang,
     footerNote: store.brand.footerNote,
+    storeName: store.brand.name,
+    senderName: row?.sender_name ?? null,
+    replyTo: row?.reply_to ?? null,
+    contactEmail: store.contactEmail,
     supportEmail: store.brand.email,
     choices: store.choices,
     notify: { email: row?.notify_email ?? null, confirmed: Boolean(row?.notify_verified_at) },
@@ -100,6 +114,13 @@ export async function getSettings({ db, config, mailer }, m, userId) {
       at: iso(f.finished_at),
     })),
     previews: Object.entries(PREVIEWS).map(([code, name]) => ({ code, name })),
+    texts: Object.entries(EDITABLE).map(([code, { name, fields }]) => ({
+      code,
+      name,
+      fields,
+      builtIn: { en: builtInText(code, 'en'), bn: builtInText(code, 'bn') },
+      own: store.brand.texts[code] ?? {},
+    })),
   };
 }
 
@@ -114,23 +135,71 @@ const audit = (conn, m, actor, action, metadata) =>
     metadata,
   });
 
-export async function saveSettings(deps, m, actor, { language, footerNote, choices }) {
+export async function saveSettings(deps, m, actor, input) {
+  const { language, footerNote, choices, senderName, replyTo } = input;
   const changed = Object.fromEntries(
     Object.entries(choices).filter(([key, on]) => CHOICES[key] !== on),
   );
   await withTransaction(deps.db, async (conn) => {
     await conn.execute(
-      `INSERT INTO store_email_settings (business_id, language, footer_note, choices, updated_by_user_id)
-       VALUES (?, ?, ?, ?, ?)
+      `INSERT INTO store_email_settings
+         (business_id, language, footer_note, choices, sender_name, reply_to, updated_by_user_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE language = VALUES(language), footer_note = VALUES(footer_note),
-         choices = VALUES(choices), updated_by_user_id = VALUES(updated_by_user_id)`,
-      [m.businessId, language, footerNote, JSON.stringify(changed), actor.userId],
+         choices = VALUES(choices), sender_name = VALUES(sender_name), reply_to = VALUES(reply_to),
+         updated_by_user_id = VALUES(updated_by_user_id)`,
+      [
+        m.businessId,
+        language,
+        footerNote,
+        JSON.stringify(changed),
+        senderName,
+        replyTo,
+        actor.userId,
+      ],
     );
     await audit(conn, m, actor, 'email_settings.updated', {
       language,
       off: Object.keys(choices)
         .filter((key) => !choices[key])
         .join(','),
+    });
+  });
+  return getSettings(deps, m, actor.userId);
+}
+
+/** The owner's own subject, heading and message of one email in one language. */
+export async function saveText(deps, m, actor, { template, language, ...text }) {
+  const builtIn = builtInText(template, language);
+  const own = Object.fromEntries(
+    Object.entries(text)
+      .map(([key, value]) => [key, value?.replace(/\r\n/g, '\n')])
+      .filter(([key, value]) => value && value !== builtIn[key]),
+  );
+  await withTransaction(deps.db, async (conn) => {
+    // The row exists from here on, so two saves at once wait for each other.
+    await conn.execute(
+      `INSERT INTO store_email_settings (business_id, updated_by_user_id) VALUES (?, ?)
+       ON DUPLICATE KEY UPDATE updated_by_user_id = VALUES(updated_by_user_id)`,
+      [m.businessId, actor.userId],
+    );
+    const [[row]] = await conn.execute(
+      'SELECT texts FROM store_email_settings WHERE business_id = ? FOR UPDATE',
+      [m.businessId],
+    );
+    const texts = parse(row.texts) ?? {};
+    const languages = { ...texts[template], [language]: own };
+    if (!Object.keys(own).length) delete languages[language];
+    texts[template] = languages;
+    if (!Object.keys(languages).length) delete texts[template];
+    await conn.execute('UPDATE store_email_settings SET texts = ? WHERE business_id = ?', [
+      JSON.stringify(texts),
+      m.businessId,
+    ]);
+    await audit(conn, m, actor, 'email_settings.text_changed', {
+      template,
+      language,
+      changed: Object.keys(own).join(','),
     });
   });
   return getSettings(deps, m, actor.userId);

@@ -13,6 +13,7 @@ import {
   createBusinessViaApi,
   fillShipping,
   guardConsole,
+  mailSubject,
   uniqueEmail,
   waitForApiBudget,
 } from './helpers.js';
@@ -89,8 +90,7 @@ async function mailsTo(address) {
   for (const file of (await readdir(E2E_MAIL_DIR)).filter((f) => f.endsWith('.eml')).sort()) {
     const raw = await readFile(join(E2E_MAIL_DIR, file), 'utf8');
     if (!raw.includes(`\r\nTo: ${address}\r\n`)) continue;
-    const encoded = /Subject: =\?UTF-8\?B\?([^?]+)\?=/.exec(raw)?.[1] ?? '';
-    found.push({ subject: Buffer.from(encoded, 'base64').toString('utf8'), raw });
+    found.push({ subject: mailSubject(raw), raw });
   }
   return found;
 }

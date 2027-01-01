@@ -11,7 +11,7 @@ export async function loadStore(db, config, businessId) {
   const [[row]] = await db.execute(
     `SELECT b.id, b.status, COALESCE(s.display_name, b.name) AS name, s.slug, s.accent_color,
             s.contact_email, s.contact_phone, m.storage_key, e.language, e.footer_note, e.choices,
-            e.notify_email, e.notify_verified_at
+            e.notify_email, e.notify_verified_at, e.sender_name, e.reply_to, e.texts
        FROM businesses b
        LEFT JOIN storefronts s ON s.business_id = b.id
        LEFT JOIN media_assets m ON m.business_id = s.business_id AND m.id = s.logo_media_id
@@ -26,14 +26,17 @@ export async function loadStore(db, config, businessId) {
     slug: row.slug,
     choices: withDefaults(parse(row.choices)),
     notifyEmail: row.notify_verified_at ? row.notify_email : null,
+    senderName: row.sender_name ?? row.name,
+    contactEmail: row.contact_email,
     brand: {
       name: row.name,
       accent: row.accent_color ?? '#1f4d3f',
       logo: row.storage_key ? `${config.appOrigin}${publicMediaUrl(row.storage_key)}` : null,
-      email: row.contact_email,
+      email: row.reply_to ?? row.contact_email,
       phone: row.contact_phone,
       footerNote: row.footer_note,
       lang: row.language ?? 'en',
+      texts: parse(row.texts) ?? {},
     },
   };
 }

@@ -229,6 +229,7 @@ describe('route registration policy', () => {
         'POST /auth/email/resend authenticated',
         'GET /businesses/:businessId/email-settings business storefront.read',
         'PUT /businesses/:businessId/email-settings business settings.manage',
+        'PUT /businesses/:businessId/email-settings/texts business settings.manage',
         'POST /businesses/:businessId/email-settings/address business settings.manage',
         'GET /businesses/:businessId/email-settings/preview business storefront.read',
         'POST /businesses/:businessId/email-settings/test business settings.manage',

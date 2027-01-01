@@ -6,18 +6,11 @@ import { createMailer, createMemoryMailer } from '../src/shared/mail/mailer.js';
 import { renderEmail } from '../src/modules/email/layout.js';
 import { CHOICES, choiceFor, priorityOf } from '../src/modules/email/emailEvents.js';
 import { PREVIEWS, samplePreview } from '../src/modules/email/samples.js';
-import { emailMoney } from '../src/modules/email/templates.js';
-import { testConfig } from './helpers.js';
+import { EDITABLE, builtInText, emailMoney } from '../src/modules/email/templates.js';
 
-// Transports and templates. Resend is a stub here: no test ever reaches the network.
+// The local outbox, message safety and templates. Gmail is tested in gmail.test.js.
 
-const KEY = 're_test_only_key_0123456789';
-const mail = {
-  transport: 'resend',
-  apiKey: KEY,
-  from: 'store@example.test',
-  fromName: 'NexOps AI',
-};
+const mail = { from: 'store@example.test', fromName: 'NexOps AI' };
 const message = {
   to: 'buyer@example.test',
   subject: 'Hello',
@@ -26,114 +19,6 @@ const message = {
   replyTo: 'help@example.test',
   fromName: 'Elora',
 };
-const answer = (status, body, headers) => async () =>
-  new Response(body === undefined ? null : JSON.stringify(body), { status, headers });
-const failure = async (fetch, options = {}) => {
-  const mailer = createMailer(mail, null, { fetch, ...options });
-  return mailer.send(message).then(
-    () => null,
-    (error) => error,
-  );
-};
-
-describe('resend transport', () => {
-  const capture = async (over) => {
-    const calls = [];
-    const mailer = createMailer(mail, null, {
-      fetch: async (url, init) => {
-        calls.push([url, init]);
-        return new Response(JSON.stringify({ id: '49a3-id' }), { status: 200 });
-      },
-    });
-    expect(await mailer.send({ ...message, ...over })).toEqual({ messageId: '49a3-id' });
-    return calls[0];
-  };
-
-  it('posts one message over HTTPS with the key only in its header', async () => {
-    const [url, init] = await capture({ tag: 'status' });
-    expect(url).toBe('https://api.resend.com/emails');
-    expect(init.headers.Authorization).toBe(`Bearer ${KEY}`);
-    expect(init.body).not.toContain(KEY);
-    expect(JSON.parse(init.body)).toEqual({
-      from: '"Elora" <store@example.test>',
-      to: ['buyer@example.test'],
-      reply_to: 'help@example.test',
-      subject: 'Hello',
-      html: '<p>Rich</p>',
-      text: 'Plain',
-      tags: [{ name: 'kind', value: 'status' }],
-    });
-  });
-
-  it('never lets a store name change the sending address', async () => {
-    const [, init] = await capture({ fromName: 'Elora" <boss@bank.test>, "' });
-    expect(JSON.parse(init.body).from).toBe('"Elora <boss@bank.test>, " <store@example.test>');
-  });
-
-  it('marks a repeat of the same email, but not one with a new link', async () => {
-    const key = async (over) =>
-      (await capture({ id: 'order-7', ...over }))[1].headers['Idempotency-Key'];
-    const first = await key();
-    expect(first).toMatch(/^order-7-[0-9a-f]{32}$/);
-    expect(await key()).toBe(first);
-    expect(await key({ text: 'Another link' })).not.toBe(first);
-  });
-
-  it.each([
-    [429, 'rate_limit_exceeded', { 'retry-after': '40' }, 'MAIL_RATE_LIMITED', true, 40],
-    [429, 'monthly_quota_exceeded', {}, 'MAIL_NO_CREDITS', true, 21600],
-    [401, 'missing_api_key', {}, 'MAIL_NOT_AUTHORIZED', true, 1800],
-    [403, 'suspended_api_key', {}, 'MAIL_NOT_AUTHORIZED', true, 1800],
-    [403, 'validation_error', {}, 'MAIL_SENDER_NOT_VERIFIED', true, 1800],
-    [409, 'concurrent_idempotent_requests', {}, 'MAIL_PROVIDER_DOWN', true, 0],
-    [503, 'service_unavailable', {}, 'MAIL_PROVIDER_DOWN', true, 0],
-    [422, 'invalid_parameter', {}, 'MAIL_REFUSED_INVALID_PARAMETER', false, 0],
-  ])('reads %i %s as retryable or final', async (status, name, headers, code, retry, wait) => {
-    const error = await failure(answer(status, { name, message: `to ${message.to}` }, headers));
-    expect(error).toMatchObject({ code, retryable: retry, retryAfter: wait });
-    expect(JSON.stringify([error.message, error])).not.toMatch(/buyer@|re_test/);
-  });
-
-  it('waits for the next day when the daily quota is used up', async () => {
-    const error = await failure(answer(429, { name: 'daily_quota_exceeded' }));
-    expect(error.code).toBe('MAIL_NO_CREDITS');
-    expect(error.retryAfter).toBeGreaterThan(300);
-    expect(error.retryAfter).toBeLessThanOrEqual(86_700);
-  });
-
-  it('recognises an invalid key that is reported as a 400', async () => {
-    const error = await failure(
-      answer(400, { name: 'validation_error', message: 'API key is invalid' }),
-    );
-    expect(error).toMatchObject({ code: 'MAIL_NOT_AUTHORIZED', retryable: true });
-  });
-
-  it('gives up on a silent provider and can be tried again', async () => {
-    const silent = (url, { signal }) =>
-      new Promise((resolve, reject) => {
-        signal.addEventListener('abort', () => reject(signal.reason));
-      });
-    const error = await failure(silent, { timeoutMs: 20 });
-    expect(error).toMatchObject({ code: 'MAIL_TIMEOUT', retryable: true });
-    const offline = await failure(async () => {
-      throw new TypeError('fetch failed');
-    });
-    expect(offline).toMatchObject({ code: 'MAIL_UNREACHABLE', retryable: true });
-  });
-
-  it('needs a key and a sender before the server starts', () => {
-    expect(() => testConfig({ MAIL_TRANSPORT: 'resend' })).toThrow(
-      /RESEND_API_KEY[\s\S]*MAIL_FROM/,
-    );
-    const config = testConfig({
-      MAIL_TRANSPORT: 'resend',
-      RESEND_API_KEY: KEY,
-      MAIL_FROM: 'store@example.test',
-    });
-    expect(config.mail).toMatchObject({ transport: 'resend', fromName: 'NexOps AI' });
-    expect(() => testConfig({ MAIL_FROM_NAME: 'NexOps\r\nBcc: x@example.test' })).toThrow();
-  });
-});
 
 describe('message safety', () => {
   it.each([
@@ -161,6 +46,21 @@ describe('message safety', () => {
     expect(eml).toContain('multipart/alternative');
     expect(eml).toContain('Reply-To: help@example.test');
     expect(eml).toMatch(/Plain[\s\S]*<p>Rich<\/p>/);
+    await rm(outboxDir, { recursive: true });
+  });
+
+  it('keeps an attached invoice in the local outbox', async () => {
+    const outboxDir = await mkdtemp(join(tmpdir(), 'nexops-mail-'));
+    const content = Buffer.from('%PDF-1.4 test');
+    await createMailer({ ...mail, transport: 'outbox', outboxDir }).send({
+      ...message,
+      attachments: [{ filename: 'Invoice-1.pdf', contentType: 'application/pdf', content }],
+    });
+    const [file] = await readdir(outboxDir);
+    const eml = await readFile(join(outboxDir, file), 'utf8');
+    expect(eml).toContain('multipart/mixed');
+    expect(eml).toContain('filename="Invoice-1.pdf"');
+    expect(eml).toContain(content.toString('base64'));
     await rm(outboxDir, { recursive: true });
   });
 
@@ -220,6 +120,28 @@ describe('templates', () => {
       expect(confirmed.text).toContain(part);
     expect(emailMoney('1080.5', 'BDT', 'en')).toBe('৳1,080.50');
     expect(emailMoney('1080.00', 'BDT', 'bn')).toBe('৳১,০৮০');
+  });
+
+  it('uses the owner’s words in one language only, and keeps the fixed parts', () => {
+    const texts = {
+      confirmed: { en: { subject: 'Yay {number}', message: 'Dear {name},\n<b>thanks</b>' } },
+    };
+    const own = samplePreview('confirmed', { ...brand, lang: 'en', texts });
+    expect(own.subject).toBe('Yay NX-SAMPLE1234');
+    expect(own.html).toContain('Dear Nusrat Jahan,<br>&lt;b&gt;thanks&lt;/b&gt;');
+    expect(own.text).toContain('Your order is confirmed');
+    expect(own.text).toContain('৳3,980');
+    const bangla = samplePreview('confirmed', { ...brand, lang: 'bn', texts });
+    expect(bangla.subject).toContain('নিশ্চিত হয়েছে');
+  });
+
+  it('can preview every editable email, and its built-in words use only known fields', () => {
+    for (const [code, { fields }] of Object.entries(EDITABLE)) {
+      expect(PREVIEWS).toHaveProperty(code);
+      for (const lang of ['en', 'bn'])
+        for (const value of Object.values(builtInText(code, lang)))
+          for (const [, field] of value.matchAll(/\{(\w+)\}/g)) expect(fields).toContain(field);
+    }
   });
 
   it('never lets a store turn off security emails, and sends them first', () => {

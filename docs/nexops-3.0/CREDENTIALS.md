@@ -2,16 +2,15 @@
 
 No secret values are stored or printed in this document. Local development and automated tests run safely with local outbox/memory transports and simulation adapters when live credentials are absent.
 
-## 1. Transactional Email (Resend)
+## 1. Transactional Email (Gmail API)
 
-- **Status**: Implemented (owner chose Resend over Brevo; see `docs/payment-email/RESEND_SETUP.md`).
+- **Status**: Implemented (see `docs/email/GMAIL_SETUP.md`).
 - **Why needed**: Live delivery of verification emails, password resets, order confirmations, payment alerts, contact replies, and newsletter confirmations.
-- **Official Link**: https://resend.com/api-keys
-- **Free Tier**: 3,000 emails/month (100/day).
-- **Env Vars**: `MAIL_TRANSPORT=resend`, `RESEND_API_KEY`, `MAIL_FROM`, `MAIL_FROM_NAME`, `SUPPORT_EMAIL`.
+- **Official Link**: https://console.cloud.google.com/apis/credentials
+- **Env Vars**: `MAIL_TRANSPORT=gmail`, `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`, `MAIL_FROM`, `MAIL_FROM_NAME`, `SUPPORT_EMAIL`.
 - **Local / Test**: Uses `MAIL_TRANSPORT=outbox` (writes `.eml` files to `backend/storage/mail-outbox`) or `memory` in tests.
-- **Render**: Add `MAIL_TRANSPORT=resend`, `RESEND_API_KEY`, and verified `MAIL_FROM` in Render Environment settings.
-- **Verification**: Use Storefront → Email notifications → Send test email.
+- **Render**: Add the same variables in Render Environment settings.
+- **Verification**: `npm run mail:check -w backend`, then Storefront → Email notifications → Send test email.
 
 ## 2. Cloud AI Provider (Groq)
 

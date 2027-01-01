@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { withTransaction } from '../../db/pool.js';
 import { buildEmail } from '../email/emailBuilder.js';
 import * as repo from './notifications.repository.js';
+import { bounds } from './reportRange.js';
 
 /**
  * Sends queued emails. Delivery is at least once: a sender that crashes after sending but before
@@ -13,6 +14,10 @@ const RETRY_SECONDS = [60, 300, 1800, 7200];
 const INTERVAL_MS = 5000;
 const DIGEST_MS = 60 * 60_000;
 const BATCH = 20;
+/** Reporting days are Bangladesh days (reportRange.js); yesterday's summary goes out from 08:00. */
+const DHAKA_MS = 6 * 60 * 60_000;
+const DAY_MS = 24 * 60 * 60_000;
+const SUMMARY_HOUR = 8;
 /** The alert about failed emails waits: sent at once, it would meet the same fault. */
 const FAILURE_ALERT_SECONDS = 900;
 
@@ -126,6 +131,39 @@ export async function queueStockDigests(db, today = new Date().toISOString().sli
   return queued;
 }
 
+/**
+ * Queues yesterday's summary for every business that had an order or a message, once. It may run at
+ * any time of the day, so a server that slept through the morning still sends it.
+ */
+export async function queueDailySummaries(db, now = new Date()) {
+  const local = new Date(now.getTime() + DHAKA_MS);
+  if (local.getUTCHours() < SUMMARY_HOUR) return 0;
+  const day = new Date(local.getTime() - DAY_MS).toISOString().slice(0, 10);
+  const range = bounds({ from: day, to: day });
+  const [rows] = await db.execute(
+    `SELECT b.id FROM businesses b
+      WHERE b.status = 'active'
+        AND NOT EXISTS (SELECT 1 FROM order_notifications n
+                         WHERE n.dedupe_key = CONCAT('daily:', b.id, ':', ?))
+        AND (EXISTS (SELECT 1 FROM orders o WHERE o.business_id = b.id
+                        AND o.created_at >= ? AND o.created_at < ? AND o.is_demo = FALSE)
+             OR EXISTS (SELECT 1 FROM contact_messages c WHERE c.business_id = b.id
+                        AND c.created_at >= ? AND c.created_at < ?))`,
+    [day, ...range, ...range],
+  );
+  let queued = 0;
+  for (const { id } of rows)
+    if (
+      await repo.enqueueEmail(db, {
+        businessId: String(id),
+        eventKey: `owner:daily:${day}`,
+        dedupeKey: `daily:${id}:${day}`,
+      })
+    )
+      queued += 1;
+  return queued;
+}
+
 export function startOrderNotifications({ db, config, mailer, logger, intervalMs = INTERVAL_MS }) {
   let busy = false;
   let digestAt = Date.now() + 60_000;
@@ -136,6 +174,7 @@ export function startOrderNotifications({ db, config, mailer, logger, intervalMs
       if (mailer.enabled && Date.now() >= digestAt) {
         digestAt = Date.now() + DIGEST_MS;
         await queueStockDigests(db);
+        await queueDailySummaries(db);
       }
       await sendDueNotifications({ db, config, mailer, logger });
     } catch (error) {

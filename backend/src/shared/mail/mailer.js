@@ -1,14 +1,13 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
-import { createGmailSender } from './gmail.js';
-import { createResendSender } from './resend.js';
+import { createGmailSender, encodeHeaderWord, sanitizeFilename, wrapBase64 } from './gmail.js';
 
 /**
  * The one place email leaves NexOps. Messages are built by the caller from fixed templates.
  * Transports:
  *
- * - resend:   live delivery through Resend's HTTPS API (needs RESEND_API_KEY and a verified MAIL_FROM).
+ * - gmail:    live delivery through the Gmail API (needs GMAIL_* and MAIL_FROM).
  * - outbox:   the local mail catcher. Each message becomes an RFC 5322 .eml file in
  *             MAIL_OUTBOX_DIR (git-ignored), which any mail client can open. Refused in production.
  * - disabled: nothing is sent. Registration still works; verification and recovery emails are
@@ -18,7 +17,8 @@ import { createResendSender } from './resend.js';
  * Message bodies carry single-use links, so they are never logged.
  *
  * @typedef {{ to: string, subject: string, text: string, html?: string, replyTo?: string,
- *   fromName?: string, tag?: string, id?: string, date?: Date }} MailMessage
+ *   fromName?: string, tag?: string, id?: string, date?: Date,
+ *   attachments?: Array<{ filename: string, contentType: string, content: Buffer }> }} MailMessage
  *   `id` marks a message that may be sent again after a crash; the copy carries the same id.
  * @typedef {{ transport: string, enabled: boolean,
  *   send: (message: MailMessage) => Promise<{ messageId: string | null } | void> }} Mailer
@@ -45,16 +45,15 @@ function checkMessage(message) {
       });
 }
 
-const encoded = (text) => `=?UTF-8?B?${Buffer.from(text, 'utf8').toString('base64')}?=`;
 const crlf = (text) => text.replace(/\r?\n/g, '\r\n');
 
 /** @param {MailMessage} message @param {{ from: string, fromName: string }} mail */
 function toEml(message, mail) {
   const head = [
-    `From: ${encoded(message.fromName ?? mail.fromName)} <${mail.from}>`,
+    `From: ${encodeHeaderWord(message.fromName ?? mail.fromName)} <${mail.from}>`,
     `To: ${message.to}`,
     ...(message.replyTo ? [`Reply-To: ${message.replyTo}`] : []),
-    `Subject: ${encoded(message.subject)}`,
+    `Subject: ${encodeHeaderWord(message.subject)}`,
     `Date: ${(message.date ?? new Date()).toUTCString()}`,
     ...(message.id ? [`Message-ID: <${message.id}@nexops.local>`] : []),
     'MIME-Version: 1.0',
@@ -66,19 +65,29 @@ function toEml(message, mail) {
     crlf(body),
     '',
   ];
-  if (!message.html) return [...head, ...part('text/plain', message.text)].join('\r\n');
-  const boundary = `nexops-${randomBytes(12).toString('hex')}`;
-  return [
-    ...head,
-    `Content-Type: multipart/alternative; boundary="${boundary}"`,
+  const multipart = (kind, parts) => {
+    const boundary = `nexops-${randomBytes(12).toString('hex')}`;
+    return [
+      `Content-Type: multipart/${kind}; boundary="${boundary}"`,
+      '',
+      ...parts.flatMap((lines) => [`--${boundary}`, ...lines]),
+      `--${boundary}--`,
+      '',
+    ];
+  };
+  const plain = part('text/plain', message.text);
+  const body = message.html
+    ? multipart('alternative', [plain, part('text/html', message.html)])
+    : plain;
+  const files = (message.attachments ?? []).map((file) => [
+    `Content-Type: ${file.contentType}; name="${sanitizeFilename(file.filename)}"`,
+    `Content-Disposition: attachment; filename="${sanitizeFilename(file.filename)}"`,
+    'Content-Transfer-Encoding: base64',
     '',
-    `--${boundary}`,
-    ...part('text/plain', message.text),
-    `--${boundary}`,
-    ...part('text/html', message.html),
-    `--${boundary}--`,
+    wrapBase64(file.content),
     '',
-  ].join('\r\n');
+  ]);
+  return [...head, ...(files.length ? multipart('mixed', [body, ...files]) : body)].join('\r\n');
 }
 
 /**
@@ -97,18 +106,6 @@ export function createMailer(mail, logger, options) {
       async send(message) {
         checkMessage(message);
         return gmail.send(message);
-      },
-    };
-  }
-  if (mail.transport === 'resend') {
-    const send = createResendSender(mail, options);
-    return {
-      transport: 'resend',
-      enabled: true,
-      status: () => ({ reauthRequired: false }),
-      async send(message) {
-        checkMessage(message);
-        return send(message);
       },
     };
   }

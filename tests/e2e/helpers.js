@@ -7,6 +7,14 @@ const APP_ORIGIN = `http://localhost:${process.env.E2E_WEB_PORT ?? '5174'}`;
 
 let sequence = 0;
 /** A unique email per test run and call. */
+/** The subject of a saved email. A long one is several encoded words on folded lines. */
+export function mailSubject(raw) {
+  const header = /\r\nSubject: ([\s\S]*?)\r\n(?! )/.exec(raw)?.[1] ?? '';
+  return [...header.matchAll(/=\?UTF-8\?B\?([^?]+)\?=/g)]
+    .map(([, word]) => Buffer.from(word, 'base64').toString('utf8'))
+    .join('');
+}
+
 export function uniqueEmail(label) {
   sequence += 1;
   return `${label}.${Date.now()}.${process.pid}.${sequence}@example.test`;

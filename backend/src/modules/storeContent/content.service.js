@@ -16,10 +16,8 @@ import * as repo from './content.repository.js';
  * from the membership. Nothing a visitor writes is shown before a staff member publishes it.
  */
 
-const HOUR = 60 * 60_000;
 /** Tokens are stored as hex SHA-256 in CHAR(64) columns. */
 const digest = (token) => hashToken(token).toString('hex');
-export const CONFIRM_TTL_MS = 48 * HOUR;
 /** Unmoderated posts a store can hold; beyond this, new ones are refused (abuse ceiling). */
 export const MAX_PENDING = 500;
 
@@ -550,70 +548,43 @@ export async function deleteMessage(db, m, actor, id) {
  * reported as unverified.
  */
 const deliveryState = (mailer) =>
-  mailer.transport === 'resend' ? 'live' : mailer.enabled ? 'unverified' : 'disabled';
+  mailer.transport === 'gmail' ? 'live' : mailer.enabled ? 'unverified' : 'disabled';
 
 /**
  * Same answer for a new, pending and subscribed address, so the form cannot be used to find out
  * who is on a list. An address already subscribed gets no further mail.
  */
-export async function subscribe({ db, config, mailer, logger }, slug, input) {
+export async function subscribe(deps, slug, input) {
+  const { db, mailer } = deps;
   const store = await requireStore(db, slug);
   const answer = { received: true, delivery: deliveryState(mailer) };
   if (input.website) return answer;
-  const confirm = randomToken();
-  const unsubscribe = randomToken();
-  const send = await withTransaction(db, async (conn) => {
+  const emailId = await withTransaction(db, async (conn) => {
+    // The links in the email get their own tokens when it is sent; this one only fills the column.
     await conn.execute(
-      `INSERT INTO newsletter_subscribers
-         (business_id, email, confirm_token_hash, confirm_expires_at, unsubscribe_token_hash)
-       VALUES (?, ?, ?, ?, ?)
+      `INSERT INTO newsletter_subscribers (business_id, email, unsubscribe_token_hash)
+       VALUES (?, ?, ?)
        ON DUPLICATE KEY UPDATE id = id`,
-      [
-        store.businessId,
-        input.email,
-        digest(confirm),
-        new Date(Date.now() + CONFIRM_TTL_MS),
-        digest(unsubscribe),
-      ],
+      [store.businessId, input.email, digest(randomToken())],
     );
     const [[row]] = await conn.execute(
-      `SELECT id, status, unsubscribe_token_hash FROM newsletter_subscribers
+      `SELECT id, status FROM newsletter_subscribers
         WHERE business_id = ? AND email = ? FOR UPDATE`,
       [store.businessId, input.email],
     );
-    if (row.status === 'subscribed') return false;
-    // A new row already holds these tokens; an existing one gets a fresh pair.
-    if (row.unsubscribe_token_hash !== digest(unsubscribe))
+    if (row.status === 'subscribed') return null;
+    if (row.status === 'unsubscribed')
       await conn.execute(
-        `UPDATE newsletter_subscribers
-            SET status = 'pending', confirm_token_hash = ?, confirm_expires_at = ?,
-                unsubscribe_token_hash = ?, unsubscribed_at = NULL
-          WHERE id = ?`,
-        [digest(confirm), new Date(Date.now() + CONFIRM_TTL_MS), digest(unsubscribe), row.id],
+        "UPDATE newsletter_subscribers SET status = 'pending', unsubscribed_at = NULL WHERE id = ?",
+        [row.id],
       );
-    return true;
+    return enqueueEmail(conn, {
+      businessId: store.businessId,
+      subjectId: String(row.id),
+      eventKey: 'newsletter:confirm',
+    });
   });
-  if (send) {
-    const link = (action, value) =>
-      `${config.appOrigin}/store/${store.slug}/newsletter#${action}=${value}`;
-    try {
-      await mailer.send({
-        to: input.email,
-        subject: `Confirm your subscription to ${store.name}`,
-        text: [
-          `Confirm that you want news from ${store.name}:`,
-          '',
-          link('confirm', confirm),
-          '',
-          `The link works once and expires in ${CONFIRM_TTL_MS / HOUR} hours.`,
-          'If you did not ask for this, ignore this email, or remove your address here:',
-          link('unsubscribe', unsubscribe),
-        ].join('\n'),
-      });
-    } catch (error) {
-      logger?.error({ err: { code: error?.code ?? 'MAIL_FAILED' } }, 'newsletter email failed');
-    }
-  }
+  await dispatch(deps, emailId);
   return answer;
 }
 

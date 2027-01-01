@@ -4,7 +4,7 @@ import { useResource } from '../../shared/lib/useResource.js';
 import { Badge } from '../../shared/ui/Badge.jsx';
 import { Button } from '../../shared/ui/Button.jsx';
 import { Card, CardHeader } from '../../shared/ui/Card.jsx';
-import { Field, Input, Select, Toggle } from '../../shared/ui/form.jsx';
+import { Field, Input, Select, Textarea, Toggle } from '../../shared/ui/form.jsx';
 import { ErrorState, Skeleton } from '../../shared/ui/states.jsx';
 import { useToast } from '../../shared/ui/Toast.jsx';
 import { describeAuthError } from '../auth/authErrors.js';
@@ -16,13 +16,18 @@ import {
   previewEmail,
   retryEmail,
   saveEmailSettings,
+  saveEmailText,
   sendTestEmail,
   setAlertAddress,
 } from './emailApi.js';
 
 const CUSTOMER = [
   ['orderReceived', 'Order received', 'A receipt, as soon as the order is placed'],
-  ['orderConfirmed', 'Order confirmed', 'When you confirm the order or verify its payment'],
+  [
+    'orderConfirmed',
+    'Order confirmed',
+    'When you confirm the order or verify its payment. The PDF invoice is attached.',
+  ],
   ['paymentRejected', 'Payment rejected', 'With your reason and a link to send new details'],
   ['orderProcessing', 'Order being packed', null],
   ['orderShipped', 'Order shipped', 'With the courier and tracking number'],
@@ -37,6 +42,11 @@ const OWNER = [
   ['ownerEnquiries', 'Customer messages', 'From the contact form. Reply straight from your email.'],
   ['ownerStock', 'Low and out of stock', 'At most one email a day'],
   ['ownerFailures', 'Emails that failed', 'At most one email a day'],
+  [
+    'ownerDaily',
+    'Daily summary',
+    'Yesterday’s orders and sales, from 8 a.m. Skipped after a day without orders or messages.',
+  ],
 ];
 const STATUS = {
   live: ['success', 'Connected', 'Emails are accepted through'],
@@ -51,17 +61,16 @@ const STATUS = {
 const REASONS = {
   MAIL_REFUSED: 'The email service refused it. The address may be wrong.',
   MAIL_BAD_ADDRESS: 'The address is not valid.',
-  MAIL_NOT_AUTHORIZED: 'The email service did not accept this server’s key.',
+
   GMAIL_REAUTH_REQUIRED:
     'Gmail authorization expired or was revoked (testing tokens expire after 7 days). Replace GMAIL_REFRESH_TOKEN and retry.',
   GMAIL_CREDENTIALS_MISSING: 'Gmail OAuth credentials are missing on the server.',
-  MAIL_SENDER_NOT_VERIFIED:
-    'The sending domain is not verified at the email service yet, so it only delivers to its own account.',
+  GMAIL_API_DISABLED: 'The Gmail API is not turned on in the Google Cloud project.',
   MAIL_RATE_LIMITED: 'Too many emails at once.',
   MAIL_TIMEOUT: 'The email service did not answer in time.',
   MAIL_UNREACHABLE: 'The email service could not be reached.',
   MAIL_PROVIDER_DOWN: 'The email service had a problem.',
-  MAIL_NO_CREDITS: 'The email account has no sending credit left.',
+  MAIL_NO_CREDITS: 'Gmail’s daily sending limit is used up.',
   TOO_MANY_ATTEMPTS: 'It failed several times.',
 };
 // A refusal carries the provider's own reason after MAIL_REFUSED.
@@ -162,8 +171,9 @@ function Delivery({ businessId, data, canManage, onData }) {
           ))}
         </dl>
         <p className="mt-3 text-xs text-muted">
-          Counted by NexOps for this store over the last {usage.days} days. Your email provider’s
-          own dashboard shows the sending limit that is left.
+          Counted by NexOps for this store over the last {usage.days} days. Gmail limits how many
+          emails one account can send in a day; NexOps waits and continues when the limit is
+          reached.
         </p>
         {canManage && data.delivery.status !== 'off' && (
           <Button className="mt-4" loading={busy === 'test'} onClick={test}>
@@ -313,16 +323,121 @@ function AlertAddress({ businessId, data, canManage, onData }) {
   );
 }
 
-function Preview({ businessId, previews, language, version }) {
+/** The owner's own subject, heading and message. Order facts, links and safety notes stay fixed. */
+function TextEditor({ businessId, text, lang, draft, onDraft, onSaved }) {
+  const { toast } = useToast();
+  const [errors, setErrors] = useState({});
+  const [formError, setFormError] = useState('');
+  const [busy, setBusy] = useState(null);
+  const saved = { ...text.builtIn[lang], ...text.own[lang] };
+  const value = draft ?? saved;
+  const changed = ['subject', 'heading', 'message'].some((key) => value[key] !== saved[key]);
+  const edit = (key) => (event) => onDraft({ ...value, [key]: event.target.value });
+
+  async function send(key, body, title) {
+    setBusy(key);
+    setErrors({});
+    setFormError('');
+    try {
+      const next = await saveEmailText(businessId, {
+        template: text.code,
+        language: lang,
+        ...body,
+      });
+      onDraft(undefined);
+      onSaved(next);
+      toast({ title });
+    } catch (error) {
+      const { message, fields } = describeAuthError(error);
+      setErrors(fields);
+      setFormError(message);
+    }
+    setBusy(null);
+  }
+  const save = (event) => {
+    event.preventDefault();
+    send(
+      'save',
+      { subject: value.subject, heading: value.heading, message: value.message },
+      'Email text saved',
+    );
+  };
+  const reset = () =>
+    send(
+      'reset',
+      { subject: null, heading: null, message: null },
+      'This email uses the original text again',
+    );
+
+  return (
+    <form noValidate onSubmit={save} className="grid gap-3" aria-label="Email text">
+      <FormAlert message={formError} />
+      <Field label="Subject" error={errors.subject}>
+        {(ids) => (
+          <Input {...ids} maxLength={150} value={value.subject} onChange={edit('subject')} />
+        )}
+      </Field>
+      <Field label="Heading" error={errors.heading}>
+        {(ids) => (
+          <Input {...ids} maxLength={150} value={value.heading} onChange={edit('heading')} />
+        )}
+      </Field>
+      <Field
+        label="Message"
+        error={errors.message}
+        hint={`Filled in for each customer: ${text.fields.map((f) => `{${f}}`).join(' ')}. Order details, links and safety notes are added below your message.`}
+      >
+        {(ids) => (
+          <Textarea
+            {...ids}
+            rows={4}
+            maxLength={1000}
+            value={value.message}
+            onChange={edit('message')}
+          />
+        )}
+      </Field>
+      <div className="flex flex-wrap justify-end gap-2">
+        {text.own[lang] && (
+          <Button
+            variant="ghost"
+            loading={busy === 'reset'}
+            disabled={busy !== null}
+            onClick={reset}
+          >
+            Use the original text
+          </Button>
+        )}
+        <Button
+          type="submit"
+          variant="primary"
+          loading={busy === 'save'}
+          disabled={busy !== null || !changed}
+        >
+          Save email text
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function Preview({ businessId, previews, texts, language, version, canManage, onSaved }) {
   const [template, setTemplate] = useState(previews[0].code);
   const [lang, setLang] = useState(language);
+  // Unsaved words stay when another email is opened in between.
+  const [drafts, setDrafts] = useState({});
+  const draftKey = `${template}:${lang}`;
+  const text = texts.find((item) => item.code === template);
   const email = useResource(
     `email-preview:${businessId}:${template}:${lang}:${version}`,
     (signal) => previewEmail(businessId, template, lang, signal),
   );
   return (
-    <Card className="min-w-0 lg:sticky lg:top-4">
-      <CardHeader title="Preview" desc="With a made-up order and your saved branding" />
+    <Card className="min-w-0 self-start">
+      <CardHeader
+        title="Email text and preview"
+        desc="The preview uses a made-up order and your saved settings"
+      />
       <div className="grid gap-3 px-5 pb-5">
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Email">
@@ -336,7 +451,7 @@ function Preview({ businessId, previews, language, version }) {
               </Select>
             )}
           </Field>
-          <Field label="Preview language">
+          <Field label="Email language">
             {(ids) => (
               <Select {...ids} value={lang} onChange={(e) => setLang(e.target.value)}>
                 <option value="en">English</option>
@@ -345,6 +460,20 @@ function Preview({ businessId, previews, language, version }) {
             )}
           </Field>
         </div>
+        {canManage && text && (
+          <TextEditor
+            key={draftKey}
+            businessId={businessId}
+            text={text}
+            lang={lang}
+            draft={drafts[draftKey]}
+            onDraft={(draft) => setDrafts((all) => ({ ...all, [draftKey]: draft }))}
+            onSaved={onSaved}
+          />
+        )}
+        {canManage && !text && (
+          <p className="text-[13px] text-muted">The words of this alert cannot be changed.</p>
+        )}
         {email.status === 'loading' && <Skeleton className="h-[32rem]" />}
         {email.status === 'error' && (
           <ErrorState
@@ -376,6 +505,8 @@ function EmailForm({ businessId, data, canManage, onData }) {
   const { toast } = useToast();
   const [form, setForm] = useState({
     language: data.language,
+    senderName: data.senderName ?? '',
+    replyTo: data.replyTo ?? '',
     footerNote: data.footerNote ?? '',
     choices: data.choices,
   });
@@ -394,6 +525,8 @@ function EmailForm({ businessId, data, canManage, onData }) {
       onData(
         await saveEmailSettings(businessId, {
           ...form,
+          senderName: form.senderName.trim() || null,
+          replyTo: form.replyTo.trim() || null,
           footerNote: form.footerNote.trim() || null,
         }),
       );
@@ -431,6 +564,57 @@ function EmailForm({ businessId, data, canManage, onData }) {
           />
           <Card>
             <CardHeader
+              title="Sender"
+              desc={
+                data.delivery.sender
+                  ? `Emails leave from ${data.delivery.sender}, the Gmail account of this server`
+                  : 'The name and reply address customers see'
+              }
+            />
+            <div className="grid gap-4 px-5 pb-5">
+              <Field
+                label="Sender name"
+                optional
+                hint={`Shown in the customer’s inbox. Empty uses your store’s name, ${data.storeName}.`}
+                error={errors.senderName}
+              >
+                {(ids) => (
+                  <Input
+                    {...ids}
+                    maxLength={70}
+                    disabled={!canManage}
+                    placeholder={data.storeName}
+                    value={form.senderName}
+                    onChange={(e) => setForm((f) => ({ ...f, senderName: e.target.value }))}
+                  />
+                )}
+              </Field>
+              <Field
+                label="Reply address"
+                optional
+                hint={
+                  data.contactEmail
+                    ? `Customers’ replies go here. Empty uses ${data.contactEmail}, the contact email in Store settings.`
+                    : 'Customers’ replies go here. Empty uses the contact email in Store settings, which is not set yet.'
+                }
+                error={errors.replyTo}
+              >
+                {(ids) => (
+                  <Input
+                    {...ids}
+                    type="email"
+                    autoComplete="off"
+                    disabled={!canManage}
+                    placeholder={data.contactEmail ?? ''}
+                    value={form.replyTo}
+                    onChange={(e) => setForm((f) => ({ ...f, replyTo: e.target.value }))}
+                  />
+                )}
+              </Field>
+            </div>
+          </Card>
+          <Card>
+            <CardHeader
               title="Look and language"
               desc="Your store’s logo, colour and name come from Store settings"
             />
@@ -464,17 +648,6 @@ function EmailForm({ businessId, data, canManage, onData }) {
                   />
                 )}
               </Field>
-              <p className="text-[13px] text-muted">
-                {data.supportEmail ? (
-                  <>
-                    When customers reply, their answer goes to{' '}
-                    <strong className="break-all text-fg">{data.supportEmail}</strong>, the contact
-                    email in Store settings.
-                  </>
-                ) : (
-                  'Add a contact email in Store settings, so customers can reply to these emails.'
-                )}
-              </p>
             </div>
           </Card>
           {canManage ? (
@@ -489,8 +662,14 @@ function EmailForm({ businessId, data, canManage, onData }) {
       <Preview
         businessId={businessId}
         previews={data.previews}
+        texts={data.texts}
         language={data.language}
         version={version}
+        canManage={canManage}
+        onSaved={(next) => {
+          onData(next);
+          setVersion((v) => v + 1);
+        }}
       />
     </div>
   );

@@ -20,6 +20,7 @@ export const CHOICES = Object.freeze({
   ownerEnquiries: true,
   ownerStock: true,
   ownerFailures: true,
+  ownerDaily: true,
 });
 
 /** Order changes that are worth an email to the buyer. */
@@ -45,6 +46,7 @@ const OWNER_CHOICE = {
   payment: 'ownerPayments',
   stock: 'ownerStock',
   failures: 'ownerFailures',
+  daily: 'ownerDaily',
 };
 
 /** The store choice that covers an event, or null when it cannot be turned off. */
@@ -67,7 +69,7 @@ export function priorityOf(eventKey) {
   if (['verify', 'change_email'].includes(value)) return 2;
   if (['staff', 'account', 'team'].includes(kind)) return 2;
   if (eventKey === 'placed' || eventKey === 'status:confirmed') return 3;
-  if (kind === 'payment') return 4;
+  if (kind === 'payment' || kind === 'newsletter') return 4;
   if (['status', 'refund', 'request'].includes(kind)) return 5;
   if (kind === 'contact' || eventKey.startsWith('owner:payment')) return 6;
   return 7;

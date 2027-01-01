@@ -16,6 +16,7 @@
     "ai:models": "node scripts/aiCheck.js models",
     "ai:smoke": "node scripts/aiCheck.js smoke",
     "mail:preview": "node scripts/mailPreview.js",
+    "mail:check": "node scripts/mailCheck.js",
     "demo:seed": "node scripts/demoSeed.js"
   },
   "dependencies": {

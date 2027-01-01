@@ -42,28 +42,27 @@ Code: `backend/src/modules/payments/`, `frontend/src/features/store/WalletPaymen
 ## Email
 
 ```
-event (same transaction) ──> order_notifications ──> worker, every 5 s ──> mailer ──> Resend
+event (same transaction) ──> order_notifications ──> worker, every 5 s ──> mailer ──> Gmail
                                                      or at once for sign-in emails
 ```
 
 - Every email is one row in `order_notifications`, written in the transaction of its event. Nothing
-  waits for email: if Resend is down, orders and payments still work.
+  waits for email: if Gmail is down, orders and payments still work.
 - The address, text and links are made when the email is sent. The row holds none of them. Links
   are random tokens, and only their SHA-256 is stored.
-- A failed email is tried five times over about two and a half hours. When Resend asks for a pause,
+- A failed email is tried five times over about two and a half hours. When Gmail asks for a pause,
   or the daily limit is used up, it waits until then. Emails older than 48 hours are dropped, and
   reset links after one hour.
 - When many emails wait, they go out in order of importance: password resets, then sign-in, receipts
   and confirmations, rejected payments, other order news, messages and alerts.
-- Delivery is **at least once**. Each request has an idempotency key made from the row and its
-  content, so Resend drops an identical repeat for 24 hours. An email with a new one-time link is a
-  different email: after a time-out the person may get two, and the newer link works.
+- Delivery is **at least once**. Gmail has no way to recognise a repeat, so after a time-out or a
+  crash the person may get the same email twice. With one-time links, the newer link works.
 
 | Transport  | Used for                                                          |
 | ---------- | ----------------------------------------------------------------- |
-| `resend`   | Real delivery over HTTPS                                          |
+| `gmail`    | Real delivery through the Gmail API                               |
 | `outbox`   | Local work. Each email is a file in `backend/storage/mail-outbox` |
-| `disabled` | Nothing is sent. Default in production until Resend is set up     |
+| `disabled` | Nothing is sent. Default in production until Gmail is set up      |
 | `memory`   | Tests only                                                        |
 
 Code: `backend/src/shared/mail/` (transports), `backend/src/modules/email/` (templates, settings),

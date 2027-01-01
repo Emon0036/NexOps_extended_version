@@ -30,4 +30,4 @@ While your Google Cloud OAuth Consent Screen is in **Testing** status, Google au
   2. Pending/failed emails remain preserved in **Storefront → Email notifications**.
   3. Generate a fresh refresh token via OAuth Playground (using your own Client ID & Secret + scope `https://www.googleapis.com/auth/gmail.send`).
   4. Update `GMAIL_REFRESH_TOKEN` in Render (or `backend/.env`), restart the service, and click **Retry** on any failed emails.
-- To remove the 7-day expiry permanently, publish the Google OAuth app (or switch `MAIL_TRANSPORT=resend` once you own a custom domain).
+- To remove the 7-day expiry permanently, publish the Google OAuth app (Google Auth Platform → **Audience** → **Publish app**), then make a new refresh token. A token made while the app was in Testing still expires.

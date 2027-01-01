@@ -86,7 +86,6 @@ describe('loadConfig', () => {
         from: 'no-reply@localhost',
         fromName: 'NexOps AI',
         supportEmail: undefined,
-        apiKey: undefined,
         gmail: {
           clientId: undefined,
           clientSecret: undefined,
@@ -134,6 +133,22 @@ describe('loadConfig', () => {
     expect(
       loadConfig({ NODE_ENV: 'test', APP_ORIGIN: 'http://localhost:5173', ...DB }).mail.transport,
     ).toBe('disabled');
+  });
+
+  it('ignores spaces around pasted mail settings, and no longer knows resend', () => {
+    const base = { APP_ORIGIN: 'http://localhost:5173', ...DB };
+    const { mail } = loadConfig({
+      ...base,
+      MAIL_TRANSPORT: 'gmail ',
+      MAIL_FROM: 'shop@example.test ',
+      SUPPORT_EMAIL: '   ',
+      GMAIL_CLIENT_ID: 'client-id-0123 ',
+      GMAIL_CLIENT_SECRET: 'client-secret-0123',
+      GMAIL_REFRESH_TOKEN: 'refresh-token-0123',
+    });
+    expect(mail).toMatchObject({ transport: 'gmail', from: 'shop@example.test' });
+    expect(mail.supportEmail).toBeUndefined();
+    expect(() => loadConfig({ ...base, MAIL_TRANSPORT: 'resend' })).toThrow(/MAIL_TRANSPORT/);
   });
 
   it('requires an https origin in production', () => {

@@ -8,16 +8,31 @@ import { businessParams } from '../storefront/storefront.schemas.js';
 import { CHOICES } from './emailEvents.js';
 import * as service from './emailSettings.service.js';
 import { PREVIEWS } from './samples.js';
+import { EDITABLE } from './templates.js';
 
+const ONE_LINE = /^[^\p{Cc}]*$/u;
 const settingsBody = z.strictObject({
   language: z.enum(['en', 'bn']),
+  // Left out means the default: the store's name, and its contact email.
+  senderName: z
+    .union([
+      z
+        .string()
+        .trim()
+        .max(70, 'Use at most 70 characters.')
+        .regex(/^[^\p{Cc}<>"@]*$/u, 'Use a plain name, without < > " or @.'),
+      z.null(),
+    ])
+    .default(null)
+    .transform((value) => value || null),
+  replyTo: z.union([emailSchema, z.null()]).default(null),
   footerNote: z
     .union([
       z
         .string()
         .trim()
         .max(300, 'Use at most 300 characters.')
-        .regex(/^[^\p{Cc}]*$/u, 'Use plain text on one line.'),
+        .regex(ONE_LINE, 'Use plain text on one line.'),
       z.null(),
     ])
     .transform((value) => value || null),
@@ -25,6 +40,35 @@ const settingsBody = z.strictObject({
     Object.fromEntries(Object.keys(CHOICES).map((key) => [key, z.boolean()])),
   ),
 });
+/** An empty field goes back to the built-in words. */
+const words = (max, pattern, problem) =>
+  z
+    .union([
+      z.string().trim().max(max, `Use at most ${max} characters.`).regex(pattern, problem),
+      z.null(),
+    ])
+    .transform((value) => value || null);
+const textBody = z
+  .strictObject({
+    template: z.enum(Object.keys(EDITABLE)),
+    language: z.enum(['en', 'bn']),
+    subject: words(150, ONE_LINE, 'Use plain text on one line.'),
+    heading: words(150, ONE_LINE, 'Use plain text on one line.'),
+    message: words(1000, /^(?:[^\p{Cc}]|\r?\n)*$/u, 'Use plain text.'),
+  })
+  .superRefine((body, ctx) => {
+    const { fields } = EDITABLE[body.template];
+    for (const key of ['subject', 'heading', 'message'])
+      for (const [whole, name] of (body[key] ?? '').matchAll(/\{([^{}]*)\}/g))
+        if (!fields.includes(name)) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message: `${whole} does not work here. You can use ${fields.map((f) => `{${f}}`).join(', ')}.`,
+          });
+          break;
+        }
+  });
 const addressBody = z.strictObject({ email: z.union([emailSchema, z.null()]) });
 const confirmBody = z.strictObject({
   token: z.string().regex(/^[A-Za-z0-9_-]{43}$/, 'This link is incomplete.'),
@@ -77,6 +121,13 @@ export function emailRoutes({ db, config, mailer, logger }) {
       handler: answer((req) =>
         service.saveSettings(deps, req.membership, actor(req), req.valid.body),
       ),
+    },
+    {
+      method: 'put',
+      path: `${base}/texts`,
+      ...owner,
+      schemas: { params: businessParams, body: textBody },
+      handler: answer((req) => service.saveText(deps, req.membership, actor(req), req.valid.body)),
     },
     {
       method: 'post',

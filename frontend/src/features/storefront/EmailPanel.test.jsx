@@ -6,11 +6,20 @@ import { mockApi } from '../../test/mockApi.js';
 import { EmailPanel } from './EmailPanel.jsx';
 
 const KEYS =
-  'orderReceived orderConfirmed paymentRejected orderProcessing orderShipped orderDelivered orderCancelled returnsRefunds enquiryReceived ownerOrders ownerPayments ownerEnquiries ownerStock ownerFailures';
+  'orderReceived orderConfirmed paymentRejected orderProcessing orderShipped orderDelivered orderCancelled returnsRefunds enquiryReceived ownerOrders ownerPayments ownerEnquiries ownerStock ownerFailures ownerDaily';
+const words = (lang) => ({
+  subject: `Subject ${lang} {number}`,
+  heading: `Heading ${lang}`,
+  message: `Hi {name} ${lang}`,
+});
 const settings = (over = {}) => ({
-  delivery: { status: 'live', provider: 'Resend' },
+  delivery: { status: 'live', provider: 'Gmail', sender: 'shop@gmail.test' },
   language: 'en',
   footerNote: null,
+  storeName: 'Elora',
+  senderName: null,
+  replyTo: null,
+  contactEmail: 'help@elora.test',
   supportEmail: 'help@elora.test',
   choices: Object.fromEntries(KEYS.split(' ').map((key) => [key, key !== 'orderProcessing'])),
   notify: { email: null, confirmed: false },
@@ -28,7 +37,15 @@ const settings = (over = {}) => ({
   previews: [
     { code: 'received', name: 'Order received' },
     { code: 'confirmed', name: 'Order confirmed' },
+    { code: 'owner_stock', name: 'Alert: stock to refill' },
   ],
+  texts: ['received', 'confirmed'].map((code) => ({
+    code,
+    name: code,
+    fields: ['name', 'number', 'store'],
+    builtIn: { en: words('en'), bn: words('bn') },
+    own: {},
+  })),
   ...over,
 });
 const BASE = '/businesses/101/email-settings';
@@ -69,15 +86,71 @@ describe('email notification settings', () => {
     await user.click(await screen.findByRole('switch', { name: 'Order shipped' }));
     await user.selectOptions(screen.getByLabelText('Language of customer emails'), 'bn');
     await user.type(screen.getByLabelText(/Footer note/), 'Dhanmondi, Dhaka');
+    await user.type(screen.getByLabelText(/Sender name/), 'Elora Shop');
+    await user.type(screen.getByLabelText(/Reply address/), 'orders@elora.test');
     await user.click(screen.getByRole('button', { name: 'Save email settings' }));
     expect(await screen.findByText('Email settings saved')).toBeInTheDocument();
     expect(saved).toEqual([
       {
         language: 'bn',
+        senderName: 'Elora Shop',
+        replyTo: 'orders@elora.test',
         footerNote: 'Dhanmondi, Dhaka',
         choices: { ...settings().choices, orderShipped: false },
       },
     ]);
+  });
+
+  it('changes the words of one email, keeps drafts apart, and goes back to the original', async () => {
+    const user = userEvent.setup();
+    const sent = [];
+    open({
+      routes: {
+        [`PUT ${BASE}/texts`]: ({ body }) => {
+          sent.push(body);
+          if (body.subject === 'Bad {x}')
+            return [
+              400,
+              {
+                error: {
+                  code: 'VALIDATION_ERROR',
+                  message: 'Check the fields.',
+                  details: [{ path: 'subject', message: '{x} does not work here.' }],
+                },
+              },
+            ];
+          const data = settings();
+          if (body.subject)
+            data.texts[1].own = { en: { subject: body.subject, message: body.message } };
+          return [200, data];
+        },
+      },
+    });
+    await user.selectOptions(await screen.findByLabelText('Email'), 'confirmed');
+    const subject = () => screen.getByLabelText('Subject');
+    expect(subject()).toHaveValue('Subject en {number}');
+    expect(screen.getByRole('button', { name: 'Save email text' })).toBeDisabled();
+    await user.clear(subject());
+    await user.type(subject(), 'Thanks {{number}');
+    await user.selectOptions(screen.getByLabelText('Email'), 'received');
+    expect(subject()).toHaveValue('Subject en {number}');
+    await user.selectOptions(screen.getByLabelText('Email'), 'confirmed');
+    expect(subject()).toHaveValue('Thanks {number}');
+    await user.click(screen.getByRole('button', { name: 'Save email text' }));
+    expect(await screen.findByText('Email text saved')).toBeInTheDocument();
+    expect(sent[0]).toEqual({
+      template: 'confirmed',
+      language: 'en',
+      subject: 'Thanks {number}',
+      heading: 'Heading en',
+      message: 'Hi {name} en',
+    });
+    await user.click(screen.getByRole('button', { name: 'Use the original text' }));
+    expect(await screen.findByText(/uses the original text again/)).toBeInTheDocument();
+    expect(sent[1]).toMatchObject({ subject: null, heading: null, message: null });
+    expect(subject()).toHaveValue('Subject en {number}');
+    await user.selectOptions(screen.getByLabelText('Email'), 'owner_stock');
+    expect(screen.queryByLabelText('Subject')).not.toBeInTheDocument();
   });
 
   it('shows failed emails with a reason and tries one again', async () => {
@@ -118,7 +191,7 @@ describe('email notification settings', () => {
       routes: { [`POST ${BASE}/test`]: () => [200, { sent: true, reason: null }] },
     });
     await user.selectOptions(await screen.findByLabelText('Email'), 'confirmed');
-    await user.selectOptions(screen.getByLabelText('Preview language'), 'bn');
+    await user.selectOptions(screen.getByLabelText('Email language'), 'bn');
     const frame = await screen.findByTitle('Email preview: Sample confirmed bn');
     expect(frame).toHaveAttribute('sandbox', '');
     await user.click(screen.getByRole('button', { name: 'Send a test to my email' }));
