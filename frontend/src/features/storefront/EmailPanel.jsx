@@ -39,7 +39,12 @@ const OWNER = [
   ['ownerFailures', 'Emails that failed', 'At most one email a day'],
 ];
 const STATUS = {
-  live: ['success', 'Connected', 'Emails are sent through'],
+  live: ['success', 'Connected', 'Emails are accepted through'],
+  reauth: [
+    'danger',
+    'Authorization required',
+    'Gmail authorization expired or was revoked. Replace GMAIL_REFRESH_TOKEN on the server, restart, then retry failed emails.',
+  ],
   local: ['info', 'Test mode', 'This server keeps emails on disk. Customers receive nothing.'],
   off: ['warning', 'Off', 'This server sends no email. Orders and payments still work.'],
 };
@@ -47,6 +52,9 @@ const REASONS = {
   MAIL_REFUSED: 'The email service refused it. The address may be wrong.',
   MAIL_BAD_ADDRESS: 'The address is not valid.',
   MAIL_NOT_AUTHORIZED: 'The email service did not accept this server’s key.',
+  GMAIL_REAUTH_REQUIRED:
+    'Gmail authorization expired or was revoked (testing tokens expire after 7 days). Replace GMAIL_REFRESH_TOKEN and retry.',
+  GMAIL_CREDENTIALS_MISSING: 'Gmail OAuth credentials are missing on the server.',
   MAIL_SENDER_NOT_VERIFIED:
     'The sending domain is not verified at the email service yet, so it only delivers to its own account.',
   MAIL_RATE_LIMITED: 'Too many emails at once.',
@@ -121,11 +129,18 @@ function Delivery({ businessId, data, canManage, onData }) {
       );
     });
 
+  const deliveryDesc =
+    data.delivery.status === 'reauth'
+      ? text
+      : data.delivery.provider
+        ? `${text} ${data.delivery.provider}${data.delivery.sender ? ` (${data.delivery.sender})` : ''}.`
+        : text;
+
   return (
     <Card>
       <CardHeader
         title="Delivery"
-        desc={data.delivery.provider ? `${text} ${data.delivery.provider}.` : text}
+        desc={deliveryDesc}
         action={
           <Badge tone={tone} dot>
             {label}

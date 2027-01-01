@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
+import { createGmailSender } from './gmail.js';
 import { createResendSender } from './resend.js';
 
 /**
@@ -87,11 +88,24 @@ function toEml(message, mail) {
  * @returns {Mailer}
  */
 export function createMailer(mail, logger, options) {
+  if (mail.transport === 'gmail') {
+    const gmail = createGmailSender(mail, options);
+    return {
+      transport: 'gmail',
+      enabled: true,
+      status: gmail.status,
+      async send(message) {
+        checkMessage(message);
+        return gmail.send(message);
+      },
+    };
+  }
   if (mail.transport === 'resend') {
     const send = createResendSender(mail, options);
     return {
       transport: 'resend',
       enabled: true,
+      status: () => ({ reauthRequired: false }),
       async send(message) {
         checkMessage(message);
         return send(message);

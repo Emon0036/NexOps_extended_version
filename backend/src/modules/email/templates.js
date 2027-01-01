@@ -85,6 +85,7 @@ const ORDER = {
     ],
     table: true,
     pay: true,
+    ship: true,
   },
   confirmed: {
     subject: ['Your order has been confirmed – #{number}', 'আপনার অর্ডার নিশ্চিত হয়েছে – #{number}'],
@@ -250,6 +251,8 @@ export function orderEmail(template, brand, order) {
       say(['Payment', 'পেমেন্ট']),
       wallet ? wallet.name : say(['Cash on delivery', 'ক্যাশ অন ডেলিভারি']),
     ]);
+    if (wallet?.transactionId)
+      facts.push([say(['Transaction ID', 'ট্রানজেকশন আইডি']), wallet.transactionId]);
     facts.push([say(['Payment status', 'পেমেন্টের অবস্থা']), paymentState]);
   }
   if (copy.courier) {

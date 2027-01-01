@@ -70,7 +70,7 @@ export async function loadOrder(db, businessId, orderId) {
 /** The facts templates use. No phone number or street: an inbox is not a safe place for them. */
 export async function orderFacts(db, config, row) {
   const key = [row.business_id, row.id];
-  const [[items], [payments], [events]] = await Promise.all([
+  const [[items], [payments], [events], [deliveryOpts]] = await Promise.all([
     db.execute(
       `SELECT i.product_name, i.variant_options, i.quantity, i.unit_price, i.line_total,
               (SELECT m.storage_key FROM product_images p
@@ -80,7 +80,7 @@ export async function orderFacts(db, config, row) {
       key,
     ),
     db.execute(
-      `SELECT id, provider_name, status, amount, can_resubmit, rejection_reason FROM order_payments
+      `SELECT id, provider_name, transaction_id, status, amount, can_resubmit, rejection_reason FROM order_payments
         WHERE business_id = ? AND order_id = ? ORDER BY id DESC LIMIT 1`,
       key,
     ),
@@ -89,8 +89,16 @@ export async function orderFacts(db, config, row) {
         WHERE business_id = ? AND order_id = ? AND kind = 'status' ORDER BY id DESC`,
       key,
     ),
+    row.delivery_label
+      ? db.execute(
+          `SELECT eta FROM storefront_delivery_options
+            WHERE business_id = ? AND label = ? ORDER BY position LIMIT 1`,
+          [row.business_id, row.delivery_label],
+        )
+      : Promise.resolve([[]]),
   ]);
   const [payment] = payments;
+  const [deliveryOpt] = deliveryOpts;
   return {
     number: row.order_number,
     customerName: row.shipping_name ?? '',
@@ -108,13 +116,14 @@ export async function orderFacts(db, config, row) {
     courier: row.courier_name,
     tracking: row.tracking_code,
     deliveryLabel: row.delivery_label,
-    eta: null,
+    eta: deliveryOpt?.eta ?? null,
     shipTo: [row.shipping_name, row.shipping_area, row.shipping_city].filter(Boolean).join(', '),
     storeNote: null,
     payment: payment
       ? {
           id: String(payment.id),
           name: payment.provider_name,
+          transactionId: payment.transaction_id ?? null,
           status: payment.status,
           amount: payment.amount,
           canResubmit: Boolean(payment.can_resubmit) && row.status === 'pending',

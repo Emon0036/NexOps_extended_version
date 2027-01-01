@@ -137,12 +137,13 @@ const envSchema = z
     CUSTOMER_SESSION_IDLE_DAYS: z.coerce.number().int().min(1).max(90).default(14),
     // Store account registrations each visitor IP may make per hour.
     CUSTOMER_REGISTRATIONS_PER_HOUR: z.coerce.number().int().min(1).max(1000).default(10),
-    // Account email (verification, password reset). 'outbox' writes each message as a .eml file
-    // to MAIL_OUTBOX_DIR for local development and is refused in production; 'disabled' sends
-    // nothing. 'resend' delivers through Resend and needs RESEND_API_KEY and a MAIL_FROM address
-    // that is verified there (docs/payment-email/RESEND_SETUP.md).
-    MAIL_TRANSPORT: optionalEnv(z.enum(['resend', 'outbox', 'disabled'])),
+    // Account & order email. 'outbox' writes .eml files locally (refused in production);
+    // 'disabled' sends nothing; 'resend' uses Resend; 'gmail' uses Gmail API OAuth 2.0.
+    MAIL_TRANSPORT: optionalEnv(z.enum(['gmail', 'resend', 'outbox', 'disabled'])),
     RESEND_API_KEY: optionalEnv(z.string().trim().min(20).max(200).regex(/^\S+$/)),
+    GMAIL_CLIENT_ID: optionalEnv(z.string().trim().min(10).max(256).regex(/^\S+$/)),
+    GMAIL_CLIENT_SECRET: optionalEnv(z.string().trim().min(10).max(256).regex(/^\S+$/)),
+    GMAIL_REFRESH_TOKEN: optionalEnv(z.string().trim().min(10).max(1024).regex(/^\S+$/)),
     MAIL_OUTBOX_DIR: optionalEnv(z.string().min(1).max(500)),
     MAIL_FROM: optionalEnv(z.email().max(254)),
     MAIL_FROM_NAME: optionalEnv(
@@ -177,6 +178,20 @@ const envSchema = z
             code: 'custom',
             path: [key],
             message: 'is required when MAIL_TRANSPORT is resend',
+          });
+    }
+    if (env.MAIL_TRANSPORT === 'gmail') {
+      for (const key of [
+        'GMAIL_CLIENT_ID',
+        'GMAIL_CLIENT_SECRET',
+        'GMAIL_REFRESH_TOKEN',
+        'MAIL_FROM',
+      ])
+        if (!env[key])
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message: 'is required when MAIL_TRANSPORT is gmail',
           });
     }
     if (env.JWT_ACCESS_SECRET && env.JWT_ACCESS_SECRET === env.CSRF_SECRET) {
@@ -317,7 +332,7 @@ const envSchema = z
  * @property {Readonly<MailConfig>} mail
  */
 
-/** @typedef {{ transport: 'resend' | 'outbox' | 'disabled', outboxDir: string, from: string, fromName: string, supportEmail?: string, apiKey?: string }} MailConfig */
+/** @typedef {{ transport: 'gmail' | 'resend' | 'outbox' | 'disabled', outboxDir: string, from: string, fromName: string, supportEmail?: string, apiKey?: string, gmail?: { clientId?: string, clientSecret?: string, refreshToken?: string } }} MailConfig */
 /** @typedef {{ key?: string, origins: string[], trackingTtlDays: number, checkoutOrdersPer10Min: number }} CommerceConfig */
 
 /** @typedef {{ driver: 'local' | 'database', localDir: string, maxUploadBytes: number }} MediaConfig */
@@ -430,6 +445,11 @@ export function loadConfig(source = process.env) {
       fromName: env.MAIL_FROM_NAME ?? 'NexOps AI',
       supportEmail: env.SUPPORT_EMAIL,
       apiKey: env.RESEND_API_KEY,
+      gmail: Object.freeze({
+        clientId: env.GMAIL_CLIENT_ID,
+        clientSecret: env.GMAIL_CLIENT_SECRET,
+        refreshToken: env.GMAIL_REFRESH_TOKEN,
+      }),
     }),
     commerce: Object.freeze({
       key: env.COMMERCE_ENCRYPTION_KEY,

@@ -62,11 +62,22 @@ export async function getSettings({ db, config, mailer }, m, userId) {
       [m.businessId],
     ),
   ]);
+  const reauthRequired =
+    mailer.transport === 'gmail' &&
+    (Boolean(mailer.status?.()?.reauthRequired) ||
+      failed.some((f) => f.outcome === 'GMAIL_REAUTH_REQUIRED'));
+  const providerName = { gmail: 'Gmail', resend: 'Resend' }[mailer.transport] ?? null;
+  const deliveryStatus = reauthRequired
+    ? 'reauth'
+    : ({ gmail: 'live', resend: 'live', outbox: 'local', memory: 'local' }[mailer.transport] ??
+      'off');
+
   return {
-    // Which service is used and whether it is on; never its key or sender account.
+    // Which service is used and whether it is on; never its key, client secret or refresh token.
     delivery: {
-      status: { resend: 'live', outbox: 'local', memory: 'local' }[mailer.transport] ?? 'off',
-      provider: mailer.transport === 'resend' ? 'Resend' : null,
+      status: deliveryStatus,
+      provider: providerName,
+      ...(providerName ? { sender: config.mail.from } : {}),
     },
     language: store.brand.lang,
     footerNote: store.brand.footerNote,

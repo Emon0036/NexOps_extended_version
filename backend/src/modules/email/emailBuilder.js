@@ -1,3 +1,4 @@
+import { renderInvoicePdf } from '../../shared/pdf.js';
 import { hashToken, randomToken } from '../../shared/security/tokens.js';
 import { sentToGuest } from '../operations/notifications.repository.js';
 import * as accounts from '../storeAccounts/accounts.repository.js';
@@ -80,11 +81,54 @@ async function buildOrder({ db, config }, row, store) {
   if (kind === 'request') facts.storeNote = await decisionNote(db, value, order.id);
   if (key === 'status:cancelled') facts.storeNote = facts.cancelNote;
   facts.link = await recipient.link();
-  return fromStore(
+  const built = fromStore(
     store,
     recipient.to,
     t.orderEmail(template, { ...store.brand, manage: recipient.manage }, facts),
   );
+  if (template === 'confirmed') {
+    const paid = order.payment_status === 'paid' ? String(order.total) : '0.00';
+    const balance = order.payment_status === 'paid' ? '0.00' : String(order.total);
+    const pdfBuffer = renderInvoicePdf(
+      {
+        invoiceNumber: order.invoice_number || `INV-${order.order_number}`,
+        orderNumber: order.order_number,
+        issuedAt: new Date(order.created_at).toISOString().slice(0, 10),
+        businessName: store.brand.name,
+        businessContact: [store.brand.phone, store.brand.email].filter(Boolean).join(' | ') || null,
+        customerName: facts.customerName || 'Customer',
+        customerPhone: null,
+        shippingAddress: facts.shipTo || null,
+        status: order.status,
+        paymentMethod: facts.payment?.name || order.payment_method || 'COD',
+        paymentStatus: order.payment_status,
+        currency: order.currency,
+        subtotal: order.subtotal,
+        discount: order.discount,
+        deliveryFee: order.delivery_fee,
+        taxAmount: order.tax_amount ?? '0.00',
+        total: order.total,
+        amountPaid: paid,
+        outstandingBalance: balance,
+        items: facts.items.map((it) => ({
+          productName: it.name,
+          variantLabel: it.detail || null,
+          quantity: it.quantity,
+          unitPrice: it.unitPrice,
+          lineTotal: it.lineTotal,
+        })),
+      },
+      'a4',
+    );
+    built.message.attachments = [
+      {
+        filename: `Invoice-${order.order_number}.pdf`,
+        contentType: 'application/pdf',
+        content: pdfBuffer,
+      },
+    ];
+  }
+  return built;
 }
 
 async function buildOwner({ db, config }, row, store) {
