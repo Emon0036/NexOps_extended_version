@@ -2,7 +2,19 @@ import { describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config/env.js';
 import { buildGmailRawMessage } from '../src/shared/mail/gmail.js';
 import { createMailer } from '../src/shared/mail/mailer.js';
-import { testEnv } from './helpers.js';
+
+const BASE_ENV = {
+  NODE_ENV: 'test',
+  APP_ORIGIN: 'http://localhost:5173',
+  JWT_ACCESS_SECRET: 'a'.repeat(48),
+  CSRF_SECRET: 'b'.repeat(48),
+  DB_HOST: '127.0.0.1',
+  DB_PORT: '3306',
+  DB_NAME: 'nexops_test',
+  DB_USER: 'nexops_test',
+  DB_PASSWORD: 'test-password',
+  DB_SSL_MODE: 'disabled',
+};
 
 const GMAIL_MAIL = {
   transport: 'gmail',
@@ -25,15 +37,14 @@ function jsonRes(status, body, headers = {}) {
 
 describe('Gmail environment validation', () => {
   it('accepts valid MAIL_TRANSPORT=gmail configuration', () => {
-    const cfg = loadConfig(
-      testEnv({
-        MAIL_TRANSPORT: 'gmail',
-        MAIL_FROM: 'sender@example.com',
-        GMAIL_CLIENT_ID: GMAIL_MAIL.gmail.clientId,
-        GMAIL_CLIENT_SECRET: GMAIL_MAIL.gmail.clientSecret,
-        GMAIL_REFRESH_TOKEN: GMAIL_MAIL.gmail.refreshToken,
-      }),
-    );
+    const cfg = loadConfig({
+      ...BASE_ENV,
+      MAIL_TRANSPORT: 'gmail',
+      MAIL_FROM: 'sender@example.com',
+      GMAIL_CLIENT_ID: GMAIL_MAIL.gmail.clientId,
+      GMAIL_CLIENT_SECRET: GMAIL_MAIL.gmail.clientSecret,
+      GMAIL_REFRESH_TOKEN: GMAIL_MAIL.gmail.refreshToken,
+    });
     expect(cfg.mail.transport).toBe('gmail');
     expect(cfg.mail.from).toBe('sender@example.com');
     expect(cfg.mail.gmail.clientId).toBe(GMAIL_MAIL.gmail.clientId);
@@ -41,12 +52,11 @@ describe('Gmail environment validation', () => {
 
   it('rejects MAIL_TRANSPORT=gmail when required variables are missing', () => {
     expect(() =>
-      loadConfig(
-        testEnv({
-          MAIL_TRANSPORT: 'gmail',
-          MAIL_FROM: 'sender@example.com',
-        }),
-      ),
+      loadConfig({
+        ...BASE_ENV,
+        MAIL_TRANSPORT: 'gmail',
+        MAIL_FROM: 'sender@example.com',
+      }),
     ).toThrow(/GMAIL_CLIENT_ID[\s\S]*GMAIL_CLIENT_SECRET[\s\S]*GMAIL_REFRESH_TOKEN/);
   });
 });

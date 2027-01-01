@@ -87,6 +87,11 @@ describe('loadConfig', () => {
         fromName: 'NexOps AI',
         supportEmail: undefined,
         apiKey: undefined,
+        gmail: {
+          clientId: undefined,
+          clientSecret: undefined,
+          refreshToken: undefined,
+        },
       },
       commerce: {
         key: undefined,
