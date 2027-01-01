@@ -93,17 +93,17 @@ The frontend runs at http://localhost:5173 and the backend at http://localhost:4
 
 ## Commands
 
-| Command | What it does |
-| --- | --- |
-| `npm run dev` | Starts backend and frontend together |
-| `npm run dev:backend` | Backend only |
-| `npm run dev:frontend` | Frontend only |
-| `npm run build` | Production build of the frontend |
-| `npm test` | Backend and frontend unit tests |
-| `npm run test:db` | SQL integration tests on the isolated test database |
-| `npm run test:e2e` | Playwright end to end tests |
-| `npm run lint` | ESLint plus a Prettier check |
-| `npm run db:migrate` | Applies pending database migrations |
+| Command                | What it does                                        |
+| ---------------------- | --------------------------------------------------- |
+| `npm run dev`          | Starts backend and frontend together                |
+| `npm run dev:backend`  | Backend only                                        |
+| `npm run dev:frontend` | Frontend only                                       |
+| `npm run build`        | Production build of the frontend                    |
+| `npm test`             | Backend and frontend unit tests                     |
+| `npm run test:db`      | SQL integration tests on the isolated test database |
+| `npm run test:e2e`     | Playwright end to end tests                         |
+| `npm run lint`         | ESLint plus a Prettier check                        |
+| `npm run db:migrate`   | Applies pending database migrations                 |
 
 ## Status and honest limitations
 
