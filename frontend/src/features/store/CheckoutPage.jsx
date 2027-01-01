@@ -23,6 +23,7 @@ import { saveOrder, trackingPath } from './savedOrders.js';
 import { useStore, useStoreMeta } from './StoreContext.js';
 import { StoreMessage } from './StoreStates.jsx';
 import { placeOrder, quoteCart } from './storeApi.js';
+import { EMPTY_WALLET, paymentMethods, walletErrors, walletServerErrors } from './paymentModel.js';
 
 const MAX_ADDRESSES = 10;
 const sameAddress = (form, address) =>
@@ -31,7 +32,8 @@ const sameAddress = (form, address) =>
   form.area.trim() === (address.area ?? '');
 
 /**
- * Checkout in four steps, cash on delivery, for guests and signed-in customers. The summary
+ * Checkout in four steps, by cash on delivery or a mobile wallet the store checks by hand, for
+ * guests and signed-in customers. The summary
  * always shows the server's quote; the order is placed with the total the shopper saw, and the
  * server refuses it (with a new quote) if anything changed. One request key per distinct
  * submission makes retries safe. The step is in the URL, so the browser's Back goes back a step.
@@ -41,8 +43,8 @@ export function CheckoutPage() {
   // Checkout branding from the theme: a short plain-text note (E01B).
   const checkoutNote = t(store.theme?.checkout.note);
   useStoreMeta(`Checkout | ${store.name}`);
-  // Older store payloads have no payment block; cash on delivery was always on.
-  const codOff = store.payment?.cod?.enabled === false;
+  const methods = paymentMethods(store);
+  const closed = methods.length === 0;
   const navigate = useNavigate();
   const location = useLocation();
   const [params, setParams] = useSearchParams();
@@ -61,6 +63,12 @@ export function CheckoutPage() {
   const [errors, setErrors] = useState({});
   const [notice, setNotice] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [methodCode, setMethodCode] = useState(
+    () => (methods.find((m) => m.code === 'COD') ?? methods[0])?.code,
+  );
+  // `amount` is the total that was on screen when the shopper typed the transaction ID.
+  const [wallet, setWallet] = useState({ ...EMPTY_WALLET, amount: null });
+  const [payErrors, setPayErrors] = useState({});
   const [moves, setMoves] = useState(0);
   // The furthest step whose earlier steps were completed; a typed-in ?step= cannot skip ahead.
   const [reached, setReached] = useState(1);
@@ -111,6 +119,9 @@ export function CheckoutPage() {
     );
 
   const q = quote.data?.quote;
+  const method = methods.find((m) => m.code === methodCode) ?? methods[0];
+  const byWallet = Boolean(method) && method.code !== 'COD';
+  const amountChanged = byWallet && wallet.amount !== null && q && wallet.amount !== q.total;
   const options = q?.deliveryOptions ?? store.delivery.options;
   const option = options.find((o) => o.id === optionId) ?? null;
   const blocked = q?.lines.some((line) => line.status !== 'ok') ?? false;
@@ -162,6 +173,18 @@ export function CheckoutPage() {
     advance(2);
   }
 
+  function finishPayment() {
+    if (byWallet) {
+      const found = walletErrors(method, wallet);
+      const { email } = shippingErrors(form);
+      if (!form.email.trim()) found.email = 'Enter your email.';
+      else if (email) found.email = email;
+      setPayErrors(found);
+      if (Object.keys(found).length) return;
+    }
+    advance(4);
+  }
+
   const canSaveAddress =
     Boolean(account) &&
     saved.status === 'ready' &&
@@ -179,6 +202,13 @@ export function CheckoutPage() {
       note: form.note || null,
       ...(q.coupon?.applied ? { code: q.coupon.code } : {}),
       expectedTotal: q.total,
+      payment: byWallet
+        ? {
+            method: method.code,
+            senderNumber: wallet.senderNumber,
+            transactionId: wallet.transactionId,
+          }
+        : { method: 'COD' },
     };
     // Same submission (e.g. after a timeout) reuses its key; any change gets a new one.
     const payload = JSON.stringify([account?.id ?? null, body]);
@@ -238,14 +268,20 @@ export function CheckoutPage() {
       }
       const { message, fields } = describeAuthError(error);
       const shipping = fromServerFields(fields);
-      if (Object.keys(shipping).length) {
+      const paying = walletServerErrors(fields);
+      if (byWallet && shipping.email) paying.email = shipping.email;
+      if (Object.keys(paying).length) {
+        setPayErrors(paying);
+        goTo(3);
+      } else if (Object.keys(shipping).length) {
         setErrors(shipping);
         goTo(1);
       }
+      const paid = byWallet && !method.demo;
       setNotice(
         error instanceof ApiError && error.status === 0
           ? "Couldn't reach the store. Check your connection and place the order again; it will not be placed twice."
-          : message,
+          : `${message}${paid ? ' If you already sent money, keep your transaction ID; do not pay again.' : ''}`,
       );
     }
   }
@@ -265,7 +301,7 @@ export function CheckoutPage() {
       {checkoutNote && (
         <p className="s-muted mt-3 max-w-[60ch] whitespace-pre-line">{checkoutNote}</p>
       )}
-      {codOff && (
+      {closed && (
         <p
           role="alert"
           className="mt-5 rounded-[14px_14px_14px_5px] border-[1.5px] border-dashed border-(--n-field-line) bg-(--n-chip) p-4 text-sm font-semibold text-(--n-accent-deep)"
@@ -319,9 +355,32 @@ export function CheckoutPage() {
             <PaymentStep
               moved={moves}
               pickup={option?.kind === 'pickup'}
-              disabled={codOff}
+              disabled={closed}
+              methods={methods}
+              method={method}
+              onMethod={(code) => {
+                setMethodCode(code);
+                setWallet({ ...EMPTY_WALLET, amount: null });
+                setPayErrors({});
+              }}
+              // No payment details until the server says this exact cart can be ordered.
+              amount={q?.ready && !blocked ? q.total : null}
+              currency={q?.currency ?? store.currency}
+              wallet={wallet}
+              errors={payErrors}
+              onWallet={(value) => {
+                setWallet({ ...value, amount: q?.total ?? null });
+                setPayErrors({});
+              }}
+              email={{
+                value: form.email,
+                onChange: (value) => {
+                  setField('email', value);
+                  setPayErrors((e) => ({ ...e, email: undefined }));
+                },
+              }}
               onBack={() => goTo(2)}
-              onContinue={() => advance(4)}
+              onContinue={finishPayment}
             />
           ) : (
             <ReviewStep
@@ -330,7 +389,10 @@ export function CheckoutPage() {
               quote={q}
               option={option}
               submitting={submitting}
-              disabled={codOff || blocked || !q?.ready || submitting}
+              method={method}
+              wallet={byWallet ? wallet : null}
+              amountChanged={amountChanged}
+              disabled={closed || blocked || !q?.ready || submitting}
               notice={notice}
               onEdit={goTo}
               onBack={() => goTo(3)}

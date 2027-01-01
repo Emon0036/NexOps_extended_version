@@ -296,7 +296,8 @@ describe('Commerce E07 order operations', () => {
     const guest = await browser(app);
     const store = await guest.get(api('/storefronts/elora-e07'));
     expect(store.body.store.payment).toEqual({
-      cod: { enabled: false, note: 'Back next week' },
+      cod: { enabled: false, note: 'Back next week', position: 0 },
+      wallets: [],
       online: { enabled: false },
     });
     const option = off.body.storefront.deliveryOptions[0].id;

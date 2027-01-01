@@ -27,6 +27,14 @@ export const PUBLIC_ROUTES = Object.freeze([
   'POST /storefronts/:slug/checkout/quote',
   'POST /storefronts/:slug/orders',
   'POST /storefronts/:slug/orders/track',
+  // Recovery and email confirmation of NexOps accounts: only with a single-use link from an email.
+  'POST /auth/password/forgot',
+  'POST /auth/password/reset',
+  'POST /auth/email/verify',
+  // Confirms where a store's alerts go, with the link sent to that address.
+  'POST /email-address/confirm',
+  // New payment details after a rejection: only with the order's own private link.
+  'POST /storefronts/:slug/orders/payment',
   // Website chat: tenant from the published slug, chat from its random token (modules/webchat).
   'POST /storefronts/:slug/chat',
   'POST /storefronts/:slug/chat/messages',

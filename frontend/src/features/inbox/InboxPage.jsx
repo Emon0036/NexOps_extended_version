@@ -879,7 +879,7 @@ function MessengerInbox() {
 const CHANNELS = [
   { value: 'messenger', label: 'Messenger', search: '' },
   { value: 'website', label: 'Website chat', search: '?channel=website' },
-  { value: 'contact', label: 'Contact form', search: '?channel=contact' },
+  { value: 'contact', label: 'Website contact', search: '?channel=contact' },
 ];
 
 /**

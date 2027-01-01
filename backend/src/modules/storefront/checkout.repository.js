@@ -89,7 +89,17 @@ export async function findTrackedOrder(db, slug, tokenHash) {
       WHERE s.slug = ? AND o.tracking_token_hash = ? AND o.tracking_expires_at > CURRENT_TIMESTAMP(3)`,
     [slug, tokenHash],
   );
-  return rows[0] ?? null;
+  if (rows[0]) return rows[0];
+  // Links sent by email have their own tokens, so they never replace the shopper's first one.
+  const [linked] = await db.execute(
+    `SELECT o.*
+       FROM order_links l
+       JOIN orders o ON o.business_id = l.business_id AND o.id = l.order_id
+       JOIN storefronts s ON s.business_id = o.business_id
+      WHERE s.slug = ? AND l.token_hash = ? AND l.expires_at > CURRENT_TIMESTAMP(3)`,
+    [slug, Buffer.from(tokenHash, 'hex')],
+  );
+  return linked[0] ?? null;
 }
 
 // Orders of one signed-in customer: only ever by the account that placed them.

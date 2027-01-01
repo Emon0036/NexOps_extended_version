@@ -7,10 +7,11 @@
  * - Sessions: rows that expired or were revoked more than 30 days ago are deleted. Refresh tokens
  *   live at most 30 days, so no usable session is touched. Customer store sessions follow the
  *   same rule (they live at most 90 days, and expired or revoked rows are useless).
- * - Customer email links: tokens used or expired more than 7 days ago are deleted.
+ * - Email links of customers and staff: tokens used or expired more than 7 days ago are deleted,
+ *   and order links sent by email when they expire.
  * - Contact form messages are deleted after 365 days. Newsletter sign-ups never confirmed are
  *   deleted after 7 days; confirmed and unsubscribed rows stay so the choice is remembered.
- * - Order email records (no address or text) are deleted 90 days after they were finished.
+ * - Email records (no address or text) are deleted 90 days after they were finished.
  *
  * Every statement is bounded, so one run never holds long locks; the next run continues.
  */
@@ -63,6 +64,17 @@ export async function purgeOperationalData(db, policy = RETENTION) {
       LIMIT ?`,
     [String(policy.customerTokenDays), String(policy.customerTokenDays), String(policy.batch)],
   );
+  const [userTokens] = await db.execute(
+    `DELETE FROM user_tokens
+      WHERE expires_at < UTC_TIMESTAMP(3) - INTERVAL ? DAY
+         OR used_at < UTC_TIMESTAMP(3) - INTERVAL ? DAY
+      LIMIT ?`,
+    [String(policy.customerTokenDays), String(policy.customerTokenDays), String(policy.batch)],
+  );
+  const [orderLinks] = await db.execute(
+    'DELETE FROM order_links WHERE expires_at < UTC_TIMESTAMP(3) LIMIT ?',
+    [String(policy.batch)],
+  );
   const [messages] = await db.execute(
     'DELETE FROM contact_messages WHERE created_at < UTC_TIMESTAMP(3) - INTERVAL ? DAY LIMIT ?',
     [String(policy.contactMessageDays), String(policy.batch)],
@@ -84,6 +96,8 @@ export async function purgeOperationalData(db, policy = RETENTION) {
     unconfirmedSubscribersDeleted: subscribers.affectedRows,
     customerSessionsDeleted: customerSessions.affectedRows,
     customerTokensDeleted: customerTokens.affectedRows,
+    userTokensDeleted: userTokens.affectedRows,
+    orderLinksDeleted: orderLinks.affectedRows,
     webhookTextCleared: text.affectedRows,
     webhookEventsDeleted: events.affectedRows,
     sessionsDeleted: sessions.affectedRows,

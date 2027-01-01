@@ -255,6 +255,17 @@ export function storeContentRoutes({ db, config, mailer, logger }) {
       },
     ),
     staff(
+      'post',
+      '/contact-messages/:messageId/reply',
+      'inbox.reply',
+      { params: s.messageParams, body: s.messageReplyBody },
+      async (req, res) => {
+        const { messageId } = req.valid.params;
+        const { reply } = req.valid.body;
+        res.json(await service.replyToMessage(deps, req.membership, actor(req), messageId, reply));
+      },
+    ),
+    staff(
       'delete',
       '/contact-messages/:messageId',
       'inbox.manage',

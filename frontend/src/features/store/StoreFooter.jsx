@@ -96,6 +96,12 @@ export function StoreFooter() {
             © {new Date().getFullYear()} {store.name}. Store powered by NexOps.
           </span>
           {takesCash(store) && <span className="n-foot-pay">Cash on delivery</span>}
+          {(store.payment?.wallets ?? []).map((wallet) => (
+            <span key={wallet.code} className="n-foot-pay">
+              {wallet.name}
+              {wallet.demo && ' (demo)'}
+            </span>
+          ))}
         </div>
       </div>
     </footer>

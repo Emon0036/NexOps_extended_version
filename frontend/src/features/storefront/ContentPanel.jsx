@@ -107,7 +107,9 @@ function Newsletter({ businessId }) {
           <PanelHeading title="Newsletter">
             {data.delivery === 'disabled'
               ? 'Email sending is off, so shoppers cannot confirm a sign-up yet.'
-              : 'Delivery is unverified: no live email provider has been approved.'}{' '}
+              : data.delivery === 'live'
+                ? 'Shoppers confirm their sign-up from an email.'
+                : 'This server keeps emails on disk, so shoppers do not receive them yet.'}{' '}
             Add the Newsletter sign-up block in the store editor.
           </PanelHeading>
           <dl className="grid grid-cols-3 gap-3 p-5 text-[13px]">

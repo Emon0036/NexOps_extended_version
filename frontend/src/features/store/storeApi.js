@@ -58,9 +58,13 @@ export const POLICIES = {
 export const quoteCart = (slug, body, signal) =>
   apiRequest(`${path(slug)}/checkout/quote`, { method: 'POST', body, signal });
 
-/** Places a cash-on-delivery order; a retry with the same requestKey returns the same order. */
+/** Places an order; a retry with the same requestKey returns the same order. */
 export const placeOrder = (slug, body) =>
   apiRequest(`${path(slug)}/orders`, { method: 'POST', body, timeoutMs: 30_000 });
+
+/** New wallet payment details after the store rejected the earlier ones. */
+export const sendPayment = (slug, token, payment) =>
+  apiRequest(`${path(slug)}/orders/payment`, { method: 'POST', body: { token, payment } });
 
 export const trackOrder = (slug, token, signal) =>
   apiRequest(`${path(slug)}/orders/track`, { method: 'POST', body: { token }, signal });

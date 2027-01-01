@@ -45,6 +45,12 @@ export const changePaymentStatus = (businessId, id, paymentStatus, note) =>
     method: 'PATCH',
     body: note ? { paymentStatus, note } : { paymentStatus },
   });
+/** The owner's answer about one wallet payment: verified, or rejected with a reason. */
+export const reviewPayment = (businessId, id, paymentId, body) =>
+  apiRequest(`${base(businessId)}/orders/${id}/payments/${paymentId}/review`, {
+    method: 'POST',
+    body,
+  });
 export const updateDelivery = (businessId, id, body) =>
   apiRequest(`${base(businessId)}/orders/${id}/delivery`, { method: 'PATCH', body });
 /** `items` carry each line's total returned so far, so repeating a request changes nothing. */

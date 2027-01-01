@@ -1,12 +1,14 @@
 import { AppError } from '../../shared/errors.js';
-import { withTransaction } from '../../db/pool.js';
+import { retryDeadlock, withTransaction } from '../../db/pool.js';
 import { insertAuditLog } from '../audit/audit.repository.js';
 import * as repo from './operations.repository.js';
 import * as report from '../ai/copilot.repository.js';
 import { hasCapability } from '../../shared/security/permissions.js';
 import * as redemptions from '../promotions/redemptions.repository.js';
 import { cents, decimal, hashRequest, mergeItems, placeOrder } from './orderPlacement.js';
-import { NOTIFIED_STATUSES } from './notifications.service.js';
+import * as payments from '../payments/payments.repository.js';
+import { staffPayments } from '../payments/paymentViews.js';
+import { NOTIFIED_STATUSES } from '../email/emailEvents.js';
 import { enqueue } from './notifications.repository.js';
 import {
   countActiveRequests,
@@ -99,6 +101,9 @@ function order(row, items = []) {
     trackingCode: row.tracking_code ?? null,
     refundedAmount: row.refunded_amount,
     openRequest: row.open_request ?? null,
+    demo: Boolean(row.is_demo),
+    // The newest wallet payment: under_review, verified, rejected, refunded, or null for cash.
+    verification: row.verification ?? null,
     paidAt: row.paid_at ? row.paid_at.toISOString() : null,
     refundedAt: row.refunded_at ? row.refunded_at.toISOString() : null,
     createdAt: row.created_at.toISOString(),
@@ -282,9 +287,10 @@ export async function listOrders(db, m, query) {
 }
 /** Choices for the order list filters, and how many customer requests wait for an answer. */
 export async function getOrderFilters(db, m) {
-  const [{ pages, categories, stores }, openRequests] = await Promise.all([
+  const [{ pages, categories, stores }, openRequests, awaitingVerification] = await Promise.all([
     repo.orderFilterValues(db, m.businessId),
     countActiveRequests(db, m.businessId),
+    payments.countAwaiting(db, m.businessId),
   ]);
   return {
     pages: pages.map((p) => ({
@@ -295,6 +301,7 @@ export async function getOrderFilters(db, m) {
     categories,
     stores: stores.map((s) => ({ id: String(s.id), name: s.name })),
     openRequests,
+    awaitingVerification,
   };
 }
 export async function createOrder(db, m, actor, input) {
@@ -329,15 +336,18 @@ export async function createOrder(db, m, actor, input) {
 export async function getOrder(db, m, id) {
   const row = await repo.findOrder(db, m.businessId, id);
   if (!row) throw notFound();
-  const [items, events, promotions, requests] = await Promise.all([
+  const [items, events, promotions, requests, attempts] = await Promise.all([
     repo.listOrderItems(db, m.businessId, id),
     repo.listOrderEvents(db, m.businessId, id),
     redemptions.listForOrder(db, m.businessId, id),
     listRequests(db, m.businessId, id),
+    payments.listPayments(db, m.businessId, id),
   ]);
   return {
-    ...order(row, items),
+    ...order({ ...row, verification: attempts[0]?.status }, items),
     promotions,
+    // Newest first. The first one is what the owner decides about; the rest is history.
+    payments: staffPayments(attempts, m.role),
     // What the customer asked for on the store; asking alone changes nothing on the order.
     requests: requests.map((r) => ({ ...requestShape(r), decidedBy: r.decided_by ?? null })),
     // Orders recorded before E07 show only their placement and current state.
@@ -419,6 +429,19 @@ export async function applyStatus(
       'INVALID_STATUS_TRANSITION',
       `Cannot change ${row.status} to ${status}.`,
     );
+  const wallet = await payments.lockLatest(conn, m.businessId, id);
+  if (status === 'confirmed' && wallet && row.payment_status !== 'paid')
+    throw new AppError(
+      409,
+      'PAYMENT_NOT_VERIFIED',
+      'Verify the customer’s payment first. That also confirms the order.',
+    );
+  if (CLOSED.has(status) && wallet?.status === 'under_review')
+    await payments.setReviewed(conn, String(wallet.id), {
+      status: 'rejected',
+      userId: actor.userId,
+      reason: `The order was ${status} before the payment was verified.`,
+    });
   // A cancelled order never happened, so its coupon use is given back; a return keeps it.
   if (status === 'cancelled') await redemptions.release(conn, m.businessId, id);
   const restocked = status === 'cancelled' || (status === 'returned' && restock);
@@ -660,6 +683,18 @@ export async function changePaymentStatus(db, m, actor, id, paymentStatus, { not
         'INVALID_PAYMENT_TRANSITION',
         `Cannot change payment from ${row.payment_status} to ${paymentStatus}.`,
       );
+    const wallet = await payments.lockLatest(conn, m.businessId, id);
+    if (paymentStatus === 'paid' && wallet) {
+      if (wallet.status === 'under_review')
+        throw new AppError(
+          409,
+          'PAYMENT_NEEDS_REVIEW',
+          'Verify or reject the payment details the customer sent.',
+        );
+      // For example: the details were wrong, but the money did arrive.
+      if (!hasCapability(m.role, 'payments.verify'))
+        throw new AppError(403, 'FORBIDDEN', 'Only an owner can record a mobile wallet payment.');
+    }
     if (paymentStatus === 'paid' && CLOSED.has(row.status))
       throw new AppError(
         409,
@@ -685,6 +720,7 @@ export async function changePaymentStatus(db, m, actor, id, paymentStatus, { not
         note,
       }),
     );
+    if (refunded) await payments.setRefunded(conn, m.businessId, id);
     if (refunded) await enqueue(conn, m.businessId, id, `refund:${row.total}`);
     await insertAuditLog(conn, {
       action: 'order.payment_status_changed',
@@ -958,26 +994,28 @@ export async function listAudit(db, m, query) {
  * because the delivery needs the address. Order totals and history stay for the books.
  */
 export async function eraseCustomer(db, m, actor, id) {
-  const result = await withTransaction(db, async (conn) => {
-    // The lock keeps a new order from starting between this check and the erasure.
-    if (!(await repo.lockCustomer(conn, m.businessId, id))) throw notFound();
-    if ((await repo.countOpenCustomerOrders(conn, m.businessId, id)) > 0)
-      throw new AppError(
-        409,
-        'CUSTOMER_HAS_OPEN_ORDERS',
-        'Finish or cancel this customer’s open orders before erasing their details.',
-      );
-    const counts = await repo.eraseCustomer(conn, m.businessId, id);
-    await insertAuditLog(conn, {
-      action: 'customer.erased',
-      resourceType: 'customer',
-      resourceId: id,
-      businessId: m.businessId,
-      actorUserId: actor.userId,
-      requestId: actor.requestId,
-      metadata: counts,
-    });
-    return counts;
-  });
+  const result = await retryDeadlock(() =>
+    withTransaction(db, async (conn) => {
+      // The lock keeps a new order from starting between this check and the erasure.
+      if (!(await repo.lockCustomer(conn, m.businessId, id))) throw notFound();
+      if ((await repo.countOpenCustomerOrders(conn, m.businessId, id)) > 0)
+        throw new AppError(
+          409,
+          'CUSTOMER_HAS_OPEN_ORDERS',
+          'Finish or cancel this customer’s open orders before erasing their details.',
+        );
+      const counts = await repo.eraseCustomer(conn, m.businessId, id);
+      await insertAuditLog(conn, {
+        action: 'customer.erased',
+        resourceType: 'customer',
+        resourceId: id,
+        businessId: m.businessId,
+        actorUserId: actor.userId,
+        requestId: actor.requestId,
+        metadata: counts,
+      });
+      return counts;
+    }),
+  );
   return { customer: await getCustomer(db, m, id), erased: result };
 }

@@ -143,7 +143,7 @@ test('demo path: checkout, fulfilment, payment, tracking, analytics, return and 
 
   // Admin: the order arrives as storefront, awaiting payment; stock went down by one.
   await page.goto(`/app/${elora.id}/orders`);
-  await page.getByRole('combobox', { name: 'Payment' }).selectOption('pending');
+  await page.getByRole('combobox', { name: 'Payment', exact: true }).selectOption('pending');
   await expect(page).toHaveURL(/paymentStatus=pending/);
   const row = page.getByRole('row', { name: new RegExp(orderNumber) });
   await expect(row.getByText('Storefront')).toBeVisible();
@@ -227,10 +227,11 @@ test('demo path: checkout, fulfilment, payment, tracking, analytics, return and 
   await expect(page.getByText('Payment recorded').first()).toBeVisible();
   await captureAll(page, 'activity');
 
-  // Store payment settings: COD on, online payment visibly unavailable.
+  // Store payment settings: COD on, wallets off until the owner sets one up.
   await page.goto(`/app/${elora.id}/storefront`);
+  await page.getByRole('tab', { name: 'Payments' }).click();
   await expect(page.getByRole('switch', { name: 'Accept cash on delivery' })).toBeChecked();
-  await expect(page.getByRole('switch', { name: 'Online payment' })).toBeDisabled();
+  await expect(page.getByRole('switch', { name: 'Accept bKash' })).not.toBeChecked();
 
   // Isolation: the other owner cannot read Elora's orders, and has none of their own.
   const denied = await otherRequest.get(`/api/v1${base}/orders`);

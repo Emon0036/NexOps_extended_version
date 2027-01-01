@@ -220,6 +220,7 @@ export async function insertOrder(
     customerAccountId = null,
     referral = null,
     deliveryKind = null,
+    demo = false,
   },
 ) {
   const [r] = await conn.execute(
@@ -227,8 +228,8 @@ export async function insertOrder(
    (business_id,customer_id,order_number,status,payment_status,payment_method,source,subtotal,discount,
     delivery_fee,total,currency,request_key,request_hash,shipping_name,shipping_phone,shipping_email,
     shipping_address,shipping_city,shipping_area,delivery_label,customer_note,tracking_token_hash,
-    tracking_expires_at,customer_account_id,referral_link_id,referral_name,delivery_kind)
-   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    tracking_expires_at,customer_account_id,referral_link_id,referral_name,delivery_kind,is_demo)
+   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [
       businessId,
       customerId,
@@ -258,6 +259,7 @@ export async function insertOrder(
       referral?.linkId ?? null,
       referral?.name ?? null,
       deliveryKind,
+      demo ? 1 : 0,
     ],
   );
   return String(r.insertId);
@@ -374,12 +376,14 @@ export async function listOrders(db, businessId, query) {
   const { where, params } = orderFilter(query, businessId);
   const [[count]] = await db.execute(
     // The customer join is needed only when the search matches customer names (E08 measurement).
-    `SELECT COUNT(*) count, IF(COUNT(DISTINCT o.currency)<=1,COALESCE(SUM(o.total),0),NULL) AS orderValue,MIN(o.currency) AS currency FROM orders o${query.search ? ' JOIN customers c ON c.business_id=o.business_id AND c.id=o.customer_id' : ''} WHERE ${where}`,
+    `SELECT COUNT(*) count, IF(COUNT(DISTINCT o.currency)<=1,COALESCE(SUM(IF(o.is_demo,0,o.total)),0),NULL) AS orderValue,MIN(o.currency) AS currency FROM orders o${query.search ? ' JOIN customers c ON c.business_id=o.business_id AND c.id=o.customer_id' : ''} WHERE ${where}`,
     params,
   );
   const [rows] = await db.execute(
     `SELECT o.*,c.name AS customer_name,
-      (SELECT r.kind FROM order_requests r WHERE r.active_order_id=o.id) AS open_request
+      (SELECT r.kind FROM order_requests r WHERE r.active_order_id=o.id) AS open_request,
+      (SELECT p.status FROM order_payments p WHERE p.business_id=o.business_id AND p.order_id=o.id
+        ORDER BY p.id DESC LIMIT 1) AS verification
      FROM orders o JOIN customers c ON c.business_id=o.business_id AND c.id=o.customer_id
     WHERE ${where} ORDER BY o.created_at DESC,o.id DESC LIMIT ? OFFSET ?`,
     [...params, pageSize, (page - 1) * pageSize],
@@ -563,6 +567,14 @@ export async function recordPayment(conn, businessId, id, status) {
   );
 }
 /** Everything given back so far on an order that stays paid. */
+/** A resubmitted payment may come from another wallet than the first one. */
+export async function setPaymentMethod(conn, businessId, id, method) {
+  await conn.execute('UPDATE orders SET payment_method=? WHERE business_id=? AND id=?', [
+    method,
+    businessId,
+    id,
+  ]);
+}
 export async function setRefundedAmount(conn, businessId, id, amount) {
   await conn.execute(
     'UPDATE orders SET refunded_amount=?,refunded_at=CURRENT_TIMESTAMP(3) WHERE business_id=? AND id=?',
@@ -600,7 +612,7 @@ export async function orderOutcomes(db, businessId, range) {
  COUNT(IF(${eligibleOrder} AND o.payment_status IN ('pending','cod'),1,NULL)) awaitingCount,
  IF(COUNT(DISTINCT o.currency)<=1,COALESCE(SUM(IF(${eligibleOrder} AND o.payment_status IN ('pending','cod'),o.total,0)),0),NULL) awaitingValue,
  COUNT(IF(${refundedOrder},1,NULL)) refundedCount,
- IF(COUNT(DISTINCT o.currency)<=1,COALESCE(SUM(o.refunded_amount),0),NULL) refundedValue
+ IF(COUNT(DISTINCT o.currency)<=1,COALESCE(SUM(IF(o.is_demo,0,o.refunded_amount)),0),NULL) refundedValue
  FROM orders o WHERE ${where}`,
     params,
   );
@@ -712,6 +724,17 @@ export async function eraseCustomer(db, businessId, customerId) {
         shipping_address=NULL, shipping_city=NULL, shipping_area=NULL, customer_note=NULL,
         tracking_token_hash=NULL, tracking_expires_at=NULL, customer_account_id=NULL
       WHERE business_id=? AND customer_id=?`,
+    [businessId, customerId],
+  );
+  // The wallet number identifies the buyer; the transaction ID stays for the books.
+  await db.execute(
+    `UPDATE order_payments p JOIN orders o ON o.business_id=p.business_id AND o.id=p.order_id
+        SET p.sender_number=NULL WHERE o.business_id=? AND o.customer_id=?`,
+    [businessId, customerId],
+  );
+  await db.execute(
+    `DELETE l FROM order_links l JOIN orders o ON o.business_id=l.business_id AND o.id=l.order_id
+      WHERE o.business_id=? AND o.customer_id=?`,
     [businessId, customerId],
   );
   await db.execute(

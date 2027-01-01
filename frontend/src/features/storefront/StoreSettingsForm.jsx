@@ -42,8 +42,6 @@ function initialForm(data) {
       guestCheckout: true,
       returnWindowDays: '7',
       aiChatEnabled: false,
-      codEnabled: true,
-      codNote: '',
     };
   }
   const text = (v) => v ?? '';
@@ -73,8 +71,6 @@ function initialForm(data) {
       eta: text(o.eta),
     })),
     aiChatEnabled: s.aiChatEnabled,
-    codEnabled: s.codEnabled ?? true,
-    codNote: text(s.codNote),
   };
 }
 
@@ -105,12 +101,17 @@ function toBody(form) {
     guestCheckout: form.guestCheckout,
     returnWindowDays: Number(form.returnWindowDays),
     aiChatEnabled: form.aiChatEnabled,
-    codEnabled: form.codEnabled,
-    codNote: form.codNote,
   };
 }
 
-export function StoreSettingsForm({ businessId, businessName, data, canManage, onSaved }) {
+export function StoreSettingsForm({
+  businessId,
+  businessName,
+  data,
+  canManage,
+  onSaved,
+  onOpenPayments,
+}) {
   const { toast } = useToast();
   const [form, setForm] = useState(() => initialForm(data));
   const [errors, setErrors] = useState({});
@@ -435,43 +436,18 @@ export function StoreSettingsForm({ businessId, businessName, data, canManage, o
           </Card>
 
           <Card>
-            <CardHeader title="Payments" desc="How shoppers pay for store orders" />
-            <div className="grid gap-4 px-5 pb-5">
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <h3 className="text-[13.5px] font-bold">Cash on delivery</h3>
-                  <p className="mt-0.5 max-w-prose text-[13px] text-muted">
-                    Shoppers pay the rider. Orders start as awaiting payment; record the payment on
-                    the order once the cash reaches you. Turning this off stops new store orders.
-                  </p>
-                </div>
-                <Toggle
-                  label="Accept cash on delivery"
-                  checked={form.codEnabled}
-                  disabled={!canManage}
-                  onChange={(codEnabled) => setForm((f) => ({ ...f, codEnabled }))}
-                />
-              </div>
-              <Field
-                label="Note shown at checkout"
-                optional
-                hint="For example: Please keep the exact amount ready."
-                error={errors.codNote}
-              >
-                {(ids) => (
-                  <Input {...ids} maxLength={200} value={form.codNote} onChange={set('codNote')} />
-                )}
-              </Field>
-              <div className="flex items-start justify-between gap-4 border-t border-line pt-4">
-                <div>
-                  <h3 className="text-[13.5px] font-bold text-muted">Online payment</h3>
-                  <p className="mt-0.5 max-w-prose text-[13px] text-muted">
-                    Not available. No approved payment gateway is connected, so the store never asks
-                    for card or mobile-wallet payments.
-                  </p>
-                </div>
-                <Toggle label="Online payment" checked={false} disabled onChange={() => {}} />
-              </div>
+            <CardHeader
+              title="Payments"
+              desc="Cash on delivery and mobile wallets have their own tab"
+            />
+            <div className="px-5 pb-5">
+              {onOpenPayments ? (
+                <Button variant="secondary" onClick={onOpenPayments}>
+                  Open payment settings
+                </Button>
+              ) : (
+                <p className="text-[13px] text-muted">Owners and managers can open it.</p>
+              )}
             </div>
           </Card>
 

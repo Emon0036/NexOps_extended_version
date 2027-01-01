@@ -50,6 +50,17 @@ describe('role capability policy', () => {
       expect(
         ['owner', 'manager', 'agent', 'viewer'].map((r) => hasCapability(r, capability)),
       ).toEqual([true, true, false, false]);
+    // Wallet numbers: owners and managers. Deciding that money arrived: owners only.
+    expect(['owner', 'manager', 'agent'].map((r) => hasCapability(r, 'payments.read'))).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    expect(['owner', 'manager', 'agent'].map((r) => hasCapability(r, 'payments.verify'))).toEqual([
+      true,
+      false,
+      false,
+    ]);
     expect(hasCapability('viewer', 'overview.read')).toBe(true);
     expect(hasCapability('viewer', 'inbox.read')).toBe(false);
     expect(hasCapability('viewer', 'customers.read')).toBe(false);
@@ -214,6 +225,19 @@ describe('route registration policy', () => {
       .map((r) => `${r.method} ${r.path} ${r.access}${r.capability ? ` ${r.capability}` : ''}`);
     expect(protectedRoutes.sort()).toEqual(
       [
+        'GET /auth/email authenticated',
+        'POST /auth/email/resend authenticated',
+        'GET /businesses/:businessId/email-settings business storefront.read',
+        'PUT /businesses/:businessId/email-settings business settings.manage',
+        'POST /businesses/:businessId/email-settings/address business settings.manage',
+        'GET /businesses/:businessId/email-settings/preview business storefront.read',
+        'POST /businesses/:businessId/email-settings/test business settings.manage',
+        'POST /businesses/:businessId/email-settings/messages/:messageId/retry business settings.manage',
+        'POST /businesses/:businessId/storefront/contact-messages/:messageId/reply business inbox.reply',
+        'GET /businesses/:businessId/storefront/payments business payments.read',
+        'PUT /businesses/:businessId/storefront/payments business storefront.manage',
+        'POST /businesses/:businessId/orders/:id/payments/:paymentId/review business payments.verify',
+        'POST /storefronts/:slug/account/orders/:orderNumber/payment customer',
         'GET /businesses/:businessId/storefront/promotions business storefront.read',
         'POST /businesses/:businessId/storefront/promotions business storefront.manage',
         'POST /businesses/:businessId/storefront/promotions/preview business storefront.read',

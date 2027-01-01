@@ -1,6 +1,7 @@
 import { rateLimit } from 'express-rate-limit';
 import { currentOrNewCsrfToken, issueCsrfToken } from '../../middleware/csrf.js';
 import { AppError } from '../../shared/errors.js';
+import { createMailer } from '../../shared/mail/mailer.js';
 import {
   clearSessionCookies,
   cookieNames,
@@ -10,10 +11,15 @@ import {
   emailSchema,
   changePasswordBody,
   emptyBody,
+  forgotBody,
   loginBody,
   registerBody,
+  resetBody,
+  verifyBody,
 } from './auth.schemas.js';
 import * as service from './auth.service.js';
+import * as repo from './auth.repository.js';
+import * as recovery from './recovery.service.js';
 
 const FIFTEEN_MINUTES = 15 * 60_000;
 
@@ -30,10 +36,10 @@ function limiter(options) {
 }
 
 /** Per-account key for login throttling; falls back to a constant bucket for malformed input. */
-function accountKey(req) {
+const emailKey = (prefix) => (req) => {
   const parsed = emailSchema.safeParse(req.body?.email);
-  return `login:${parsed.success ? parsed.data : 'invalid'}`;
-}
+  return `${prefix}:${parsed.success ? parsed.data : 'invalid'}`;
+};
 
 /**
  * Authentication routes under /api/v1/auth. Every state-changing route is also covered by the
@@ -41,9 +47,9 @@ function accountKey(req) {
  * @param {{ db: import('mysql2/promise').Pool, config: import('../../config/env.js').AppConfig }} deps
  * @returns {import('../../routing/registerRoutes.js').RouteDefinition[]}
  */
-export function authRoutes({ db, config }) {
+export function authRoutes({ db, config, mailer, logger }) {
   const auth = config.auth;
-  const deps = { db, auth };
+  const deps = { db, auth, config, logger, mailer: mailer ?? createMailer(config.mail, logger) };
   const names = cookieNames(auth);
   const context = (req) => ({
     requestId: req.id,
@@ -56,7 +62,7 @@ export function authRoutes({ db, config }) {
     windowMs: FIFTEEN_MINUTES,
     limit: 5,
     skipSuccessfulRequests: true,
-    keyGenerator: accountKey,
+    keyGenerator: emailKey('login'),
   });
   const registerLimit = limiter({ windowMs: 60 * 60_000, limit: 10 });
   const refreshLimit = limiter({ windowMs: FIFTEEN_MINUTES, limit: 60 });
@@ -66,7 +72,74 @@ export function authRoutes({ db, config }) {
     keyGenerator: (req) => `password:${req.auth.userId}`,
   });
 
+  const forgotIpLimit = limiter({ windowMs: FIFTEEN_MINUTES, limit: 10 });
+  const forgotEmailLimit = limiter({
+    windowMs: 60 * 60_000,
+    limit: 3,
+    keyGenerator: emailKey('forgot'),
+  });
+  const linkLimit = limiter({ windowMs: FIFTEEN_MINUTES, limit: 20 });
+  const resendLimit = limiter({
+    windowMs: 60 * 60_000,
+    limit: 5,
+    keyGenerator: (req) => `verify:${req.auth.userId}`,
+  });
+
   return [
+    {
+      method: 'post',
+      path: '/auth/password/forgot',
+      access: 'public',
+      limits: [forgotIpLimit, forgotEmailLimit],
+      schemas: { body: forgotBody },
+      async handler(req, res) {
+        await recovery.forgotPassword(deps, req.valid.body, { requestId: req.id });
+        res.set('Cache-Control', 'no-store').status(202).json({ received: true });
+      },
+    },
+    {
+      method: 'post',
+      path: '/auth/password/reset',
+      access: 'public',
+      limits: [linkLimit],
+      schemas: { body: resetBody },
+      async handler(req, res) {
+        await recovery.resetPassword(deps, req.valid.body, { requestId: req.id });
+        res.set('Cache-Control', 'no-store').status(204).end();
+      },
+    },
+    {
+      method: 'post',
+      path: '/auth/email/verify',
+      access: 'public',
+      limits: [linkLimit],
+      schemas: { body: verifyBody },
+      async handler(req, res) {
+        await recovery.verifyEmail(deps, req.valid.body, { requestId: req.id });
+        res.set('Cache-Control', 'no-store').status(204).end();
+      },
+    },
+    {
+      method: 'get',
+      path: '/auth/email',
+      access: 'authenticated',
+      async handler(req, res) {
+        res.set('Cache-Control', 'no-store').json({
+          confirmed: await repo.isEmailVerified(db, req.auth.userId),
+          available: deps.mailer.enabled,
+        });
+      },
+    },
+    {
+      method: 'post',
+      path: '/auth/email/resend',
+      access: 'authenticated',
+      limits: [resendLimit],
+      schemas: { body: emptyBody },
+      async handler(req, res) {
+        res.json(await recovery.resendVerification(deps, req.auth.userId));
+      },
+    },
     {
       method: 'get',
       path: '/auth/csrf',

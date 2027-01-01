@@ -9,6 +9,11 @@ export const saveStorefront = (businessId, body) =>
 export const setStorefrontStatus = (businessId, status) =>
   apiRequest(`${base(businessId)}/storefront/status`, { method: 'PATCH', body: { status } });
 
+export const getPaymentSettings = (businessId, signal) =>
+  apiRequest(`${base(businessId)}/storefront/payments`, { signal });
+export const savePaymentSettings = (businessId, body) =>
+  apiRequest(`${base(businessId)}/storefront/payments`, { method: 'PUT', body });
+
 export function listStoreProducts(businessId, { search, visibility, page }, signal) {
   const query = new URLSearchParams();
   if (search) query.set('search', search);

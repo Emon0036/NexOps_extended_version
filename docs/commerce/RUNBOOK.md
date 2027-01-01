@@ -157,7 +157,7 @@ The full release evidence, external requirements, backup/restore and migration s
 - **Account email.**
   - Development defaults to `MAIL_TRANSPORT=outbox`. Messages are written as `.eml` files to `backend/storage/mail-outbox` (git-ignored; set `MAIL_OUTBOX_DIR` to change it). Open them in any mail client to follow verification and reset links.
   - Tests use `disabled` unless they inject a transport. Production refuses `outbox`.
-  - Live delivery needs a provider transport, an approved sender (`MAIL_FROM`) and the public `APP_ORIGIN`.
+  - Live delivery uses Resend: [payment-email/RESEND_SETUP.md](../payment-email/RESEND_SETUP.md).
 - **Settings.** All optional:
   - `CUSTOMER_SESSION_DAYS` (default 30)
   - `CUSTOMER_SESSION_IDLE_DAYS` (default 14)
@@ -190,7 +190,7 @@ The full release evidence, external requirements, backup/restore and migration s
   3. `DELETE FROM schema_migrations WHERE version = '0027';`
   - A published theme that contains a `reviews` or `newsletter` block fails validation in the old code: restore an earlier theme revision in the store editor before step 1.
 - A failed partial apply leaves some of the tables (MySQL DDL is not transactional): drop the ones it created, then re-run.
-- Newsletter and account mail use `MAIL_TRANSPORT`. No live provider is approved, so delivery is reported as unverified.
+- Newsletter and account mail use `MAIL_TRANSPORT`. Only `resend` counts as live delivery.
 
 ## Commerce 2.2 · E03 migration 0028 (checkout, mixed carts, redemptions)
 

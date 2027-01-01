@@ -14,6 +14,8 @@
  * - accounts.read, data.export (owner and manager): registered store accounts, customers who
  *   cancelled, and downloads of the business's records. They hold personal data in bulk.
  * - customers.erase (owner only): personal-data erasure for one customer.
+ * - payments.read (owner and manager): wallet numbers and transaction IDs. payments.verify (owner
+ *   only): decide whether a wallet payment was received.
  * - viewer: explicitly approved, non-sensitive dashboard and business data only.
  */
 
@@ -47,6 +49,7 @@ const MANAGER = [
   'team.read',
   'storefront.read',
   'storefront.edit',
+  'payments.read',
 ];
 
 const OWNER = [
@@ -60,6 +63,7 @@ const OWNER = [
   'storefront.manage',
   'storefront.publish',
   'customers.erase',
+  'payments.verify',
 ];
 
 /** @type {Readonly<Record<string, ReadonlySet<string>>>} */

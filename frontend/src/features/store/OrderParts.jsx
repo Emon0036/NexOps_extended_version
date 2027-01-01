@@ -75,6 +75,9 @@ export function CourierNote({ delivery }) {
 }
 
 const TOTAL_LABEL = { paid: 'Total, paid', refunded: 'Total, refunded' };
+const totalLabel = (order) =>
+  TOTAL_LABEL[order.paymentStatus] ??
+  (order.payment ? `Total, by ${order.payment.name}` : 'Total, cash on delivery');
 
 /** The receipt: what was bought at the prices of that day, offers, delivery and total. */
 export function Receipt({ order }) {
@@ -103,7 +106,7 @@ export function Receipt({ order }) {
         amounts={order}
         currency={order.currency}
         deliveryLabel={`Delivery${order.deliveryLabel ? `, ${order.deliveryLabel}` : ''}`}
-        totalLabel={TOTAL_LABEL[order.paymentStatus] ?? 'Total, cash on delivery'}
+        totalLabel={totalLabel(order)}
       />
       {order.paymentStatus === 'paid' && Number(order.refunded) > 0 && (
         <p className="mt-3 flex justify-between gap-4 text-sm">

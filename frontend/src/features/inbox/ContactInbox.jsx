@@ -6,20 +6,77 @@ import { Badge } from '../../shared/ui/Badge.jsx';
 import { Button } from '../../shared/ui/Button.jsx';
 import { Card, PageHeader } from '../../shared/ui/Card.jsx';
 import { Modal } from '../../shared/ui/Dialog.jsx';
+import { Field, Textarea } from '../../shared/ui/form.jsx';
 import { EmptyState } from '../../shared/ui/states.jsx';
 import { useToast } from '../../shared/ui/Toast.jsx';
 import { describeAuthError } from '../auth/authErrors.js';
 import {
   deleteContactMessage,
   listContactMessages,
+  replyToContactMessage,
   setContactMessageStatus,
 } from '../storefront/marketingApi.js';
 import { Loaded } from '../storefront/PanelParts.jsx';
 
-/** Messages from the store's contact form. Replies go by email, outside NexOps. */
+const when = (date) =>
+  new Date(date).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
+const DELIVERY = {
+  sent: ['success', 'Sent'],
+  failed: ['danger', 'Not delivered'],
+  skipped: ['danger', 'Not sent'],
+};
+
+function ReplyForm({ businessId, message, onSent, onClose }) {
+  const [reply, setReply] = useState('');
+  const [error, setError] = useState('');
+  const [pending, setPending] = useState(false);
+
+  async function submit(event) {
+    event.preventDefault();
+    setPending(true);
+    setError('');
+    try {
+      onSent(await replyToContactMessage(businessId, message.id, reply.trim()));
+    } catch (failure) {
+      const { message: text, fields } = describeAuthError(failure);
+      setError(fields.reply ?? text);
+      setPending(false);
+    }
+  }
+  return (
+    <form onSubmit={submit} noValidate className="mt-3 grid max-w-[75ch] gap-2">
+      <Field
+        label={`Reply to ${message.name}`}
+        error={error}
+        hint={`Sent by email to ${message.email}. Their answer comes to your own mailbox, not here.`}
+      >
+        {(ids) => (
+          <Textarea
+            {...ids}
+            maxLength={4000}
+            value={reply}
+            onChange={(event) => setReply(event.target.value)}
+          />
+        )}
+      </Field>
+      <div className="flex gap-2">
+        <Button type="submit" size="sm" variant="primary" loading={pending}>
+          Send reply
+        </Button>
+        <Button size="sm" variant="ghost" disabled={pending} onClick={onClose}>
+          Cancel
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/** Messages from the store's contact form. Answers go out by email. */
 export function ContactInbox() {
   const { business, role } = useBusiness();
   const canDelete = ['owner', 'manager'].includes(role);
+  const canReply = role !== 'viewer';
+  const [replying, setReplying] = useState(null);
   const [deleting, setDeleting] = useState(null);
   const { toast } = useToast();
   const resource = useResource(`contact-messages:${business.id}`, (s) =>
@@ -69,18 +126,54 @@ export function ContactInbox() {
                       >
                         {message.email}
                       </a>
+                      <Badge>Website contact</Badge>
                       {message.status === 'new' && <Badge tone="warning">New</Badge>}
                     </div>
+                    {(message.subject || message.orderNumber || message.phone) && (
+                      <p className="mt-1 text-[13px] break-words">
+                        {message.subject && <strong>{message.subject}</strong>}
+                        <span className="text-muted">
+                          {message.orderNumber && ` Order ${message.orderNumber}`}
+                          {message.phone && ` Phone ${message.phone}`}
+                        </span>
+                      </p>
+                    )}
                     <p className="mt-2 max-w-[75ch] text-[13px] break-words whitespace-pre-line">
                       {message.message}
                     </p>
-                    <div className="mt-2 flex items-center gap-3">
-                      <span className="text-xs text-muted">
-                        {new Date(message.date).toLocaleString('en-GB', {
-                          dateStyle: 'medium',
-                          timeStyle: 'short',
-                        })}
-                      </span>
+                    {message.replies?.map((reply) => {
+                      const [tone, label] = DELIVERY[reply.delivery] ?? ['info', 'Sending'];
+                      return (
+                        <div
+                          key={reply.id}
+                          className="mt-3 max-w-[75ch] rounded-ui bg-surface-2 p-3 text-[13px]"
+                        >
+                          <p className="break-words whitespace-pre-line">{reply.text}</p>
+                          <p className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted">
+                            {reply.author ?? 'Your team'}, {when(reply.date)}
+                            <Badge tone={tone}>{label}</Badge>
+                          </p>
+                        </div>
+                      );
+                    })}
+                    {replying === message.id && (
+                      <ReplyForm
+                        businessId={business.id}
+                        message={message}
+                        onClose={() => setReplying(null)}
+                        onSent={(data) => {
+                          resource.setData(data);
+                          setReplying(null);
+                        }}
+                      />
+                    )}
+                    <div className="mt-2 flex flex-wrap items-center gap-3">
+                      <span className="text-xs text-muted">{when(message.date)}</span>
+                      {canReply && replying !== message.id && (
+                        <Button size="sm" onClick={() => setReplying(message.id)}>
+                          Reply
+                        </Button>
+                      )}
                       <Button
                         size="sm"
                         variant="ghost"

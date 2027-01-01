@@ -24,6 +24,7 @@
     "build": "npm run build -w frontend",
     "test:db": "npm run test:db -w backend",
     "db:migrate": "npm run db:migrate -w backend --",
+    "mail:preview": "npm run mail:preview -w backend",
     "cloud:status": "node backend/scripts/cloud.js status",
     "cloud:copy": "node backend/scripts/cloud.js copy",
     "cloud:backup": "node backend/scripts/cloud.js backup",

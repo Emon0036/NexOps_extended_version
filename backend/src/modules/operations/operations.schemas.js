@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { FULFILLMENT_FILTERS, ORDER_SCOPES } from './reportRange.js';
+import { FULFILLMENT_FILTERS, ORDER_SCOPES, VERIFICATION_FILTERS } from './reportRange.js';
 
 const ID_PATTERN = /^[1-9]\d{0,19}$/;
 export const idSchema = z.string().regex(ID_PATTERN, 'Invalid ID.');
@@ -193,6 +193,7 @@ export const orderListQuery = listQuery
     fulfillment: z.enum(FULFILLMENT_FILTERS).optional(),
     deliveryKind: z.enum(['standard', 'express', 'pickup']).optional(),
     request: z.literal('open').optional(),
+    verification: z.enum(VERIFICATION_FILTERS).optional(),
   })
   .refine(validDates, 'Select up to 366 days.');
 export const analyticsQuery = z

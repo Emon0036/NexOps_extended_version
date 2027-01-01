@@ -13,7 +13,9 @@ export function NewsletterForm({ compact = false }) {
         <Done>
           {form.result.delivery === 'disabled'
             ? `Your address is saved, but ${store.name} cannot send email yet, so the subscription is not confirmed.`
-            : 'Check your email for a link to confirm. If nothing arrives, email delivery may not be set up for this store yet.'}
+            : form.result.delivery === 'live'
+              ? 'Check your email for a link to confirm.'
+              : 'Check your email for a link to confirm. If nothing arrives, email delivery may not be set up for this store yet.'}
         </Done>
       </div>
     );

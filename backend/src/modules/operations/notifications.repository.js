@@ -1,33 +1,90 @@
+import { priorityOf } from '../email/emailEvents.js';
+
 /**
- * Queue of order emails (Commerce 2.2 E07). A row is written in the same transaction as the event
- * it reports, and (order_id, event_key) is unique, so repeating an event never queues it twice.
+ * The queue of every email (order_notifications; it began with order emails). A row is written in
+ * the same transaction as the event it reports, and (order_id, event_key) or dedupe_key is unique,
+ * so repeating an event never queues it twice. Rows hold no address, text or token: those are made
+ * when the email is sent.
  */
 
 export const MAX_ATTEMPTS = 5;
 /** How long a sender may hold a row; after a crash the row becomes due again. */
 export const LEASE_SECONDS = 120;
-/** News this old is confusing rather than useful, so it is not sent late. */
-export const STALE_DAYS = 2;
 
-/** Queues one email about an order. Only orders placed from a customer account get any. */
+/**
+ * Queues one email to the buyer. Orders placed in the store get them: signed-in shoppers at their
+ * account's address, guests at the address they typed. Manual and imported orders get none.
+ */
 export async function enqueue(conn, businessId, orderId, eventKey) {
   await conn.execute(
-    `INSERT INTO order_notifications (business_id, order_id, event_key)
-     SELECT o.business_id, o.id, ? FROM orders o
-      WHERE o.business_id = ? AND o.id = ? AND o.customer_account_id IS NOT NULL
+    `INSERT INTO order_notifications (business_id, order_id, event_key, priority)
+     SELECT o.business_id, o.id, ?, ? FROM orders o
+      WHERE o.business_id = ? AND o.id = ? AND o.emails_off = FALSE
+        AND (o.customer_account_id IS NOT NULL
+             OR (o.source = 'storefront' AND o.shipping_email IS NOT NULL))
      ON DUPLICATE KEY UPDATE order_notifications.id = order_notifications.id`,
-    [eventKey, businessId, orderId],
+    [eventKey, priorityOf(eventKey), businessId, orderId],
   );
 }
 
-/** Takes the next due row for this sender, or null. Parallel senders never get the same row. */
-export async function claimDue(conn) {
+/** Queues one email to the store's own people about an order. */
+export const enqueueOwner = (conn, businessId, orderId, eventKey) =>
+  enqueueEmail(conn, { businessId, orderId, eventKey });
+
+/**
+ * Queues any other email. Returns its id, or null when the same one was queued before.
+ * @param {{ businessId?: string | null, orderId?: string | null, subjectId?: string | null,
+ *   eventKey: string, payload?: object | null, dedupeKey?: string | null,
+ *   delaySeconds?: number }} email
+ */
+export async function enqueueEmail(
+  conn,
+  {
+    businessId = null,
+    orderId = null,
+    subjectId = null,
+    eventKey,
+    payload = null,
+    dedupeKey = null,
+    delaySeconds = 0,
+  },
+) {
+  try {
+    const [result] = await conn.execute(
+      `INSERT INTO order_notifications
+         (business_id, order_id, subject_id, event_key, payload, dedupe_key, priority, due_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP(3) + INTERVAL ? SECOND)`,
+      [
+        businessId,
+        orderId,
+        subjectId,
+        eventKey,
+        payload && JSON.stringify(payload),
+        dedupeKey,
+        priorityOf(eventKey),
+        String(delaySeconds),
+      ],
+    );
+    return String(result.insertId);
+  } catch (error) {
+    if (error?.code === 'ER_DUP_ENTRY') return null;
+    throw error;
+  }
+}
+
+/**
+ * Takes the next due row for this sender (or one given row), or null. Parallel senders never get
+ * the same row.
+ */
+export async function claimDue(conn, id = null) {
   const [rows] = await conn.execute(
-    `SELECT id, business_id, order_id, event_key, attempts, created_at,
-            created_at < CURRENT_TIMESTAMP(3) - INTERVAL ${STALE_DAYS} DAY AS stale
+    `SELECT id, business_id, order_id, subject_id, event_key, payload, attempts, created_at,
+            TIMESTAMPDIFF(MINUTE, COALESCE(requeued_at, created_at), CURRENT_TIMESTAMP(3)) AS age
        FROM order_notifications
       WHERE state IN ('queued', 'sending') AND due_at <= CURRENT_TIMESTAMP(3)
-      ORDER BY due_at, id LIMIT 1 FOR UPDATE SKIP LOCKED`,
+        ${id ? 'AND id = ?' : ''}
+      ORDER BY priority, due_at, id LIMIT 1 FOR UPDATE SKIP LOCKED`,
+    id ? [id] : [],
   );
   const row = rows[0];
   if (!row) return null;
@@ -36,14 +93,16 @@ export async function claimDue(conn) {
             due_at = CURRENT_TIMESTAMP(3) + INTERVAL ${LEASE_SECONDS} SECOND WHERE id = ?`,
     [row.id],
   );
-  return { ...row, attempts: Number(row.attempts) + 1, stale: Boolean(Number(row.stale)) };
+  const payload = typeof row.payload === 'string' ? JSON.parse(row.payload) : row.payload;
+  return { ...row, payload, attempts: Number(row.attempts) + 1, ageHours: Number(row.age) / 60 };
 }
 
-export async function finish(db, id, state, outcome = null) {
+export async function finish(db, id, state, outcome = null, providerMessageId = null) {
   await db.execute(
-    `UPDATE order_notifications SET state = ?, outcome = ?, finished_at = CURRENT_TIMESTAMP(3)
+    `UPDATE order_notifications SET state = ?, outcome = ?, provider_message_id = ?,
+            payload = NULL, finished_at = CURRENT_TIMESTAMP(3)
       WHERE id = ? AND state = 'sending'`,
-    [state, outcome, id],
+    [state, outcome, providerMessageId, id],
   );
 }
 
@@ -56,27 +115,26 @@ export async function retryLater(db, id, delaySeconds, outcome) {
   );
 }
 
-/** Everything the email needs, read now, so it reflects current choices and the current address. */
-export async function loadRecipient(db, { business_id: businessId, order_id: orderId }) {
-  const [rows] = await db.execute(
-    `SELECT a.email, a.email_verified_at, a.status, a.notify_order_updates,
-            a.notify_request_updates, o.order_number, o.total, o.refunded_amount, o.currency,
-            o.payment_status, o.delivery_kind, o.courier_name, o.tracking_code,
-            s.slug, COALESCE(s.display_name, b.name) AS store_name
-       FROM orders o
-       JOIN customer_accounts a ON a.business_id = o.business_id AND a.id = o.customer_account_id
-       JOIN storefronts s ON s.business_id = o.business_id
-       JOIN businesses b ON b.id = o.business_id
-      WHERE o.business_id = ? AND o.id = ?`,
-    [businessId, orderId],
+/** Lets an owner try a failed email again. Account and security emails are not theirs to resend. */
+export async function requeue(db, businessId, id) {
+  const [result] = await db.execute(
+    `UPDATE order_notifications SET state = 'queued', attempts = 0, outcome = NULL,
+            finished_at = NULL, due_at = CURRENT_TIMESTAMP(3), requeued_at = CURRENT_TIMESTAMP(3)
+      WHERE id = ? AND business_id = ? AND state = 'failed' AND event_key NOT LIKE 'account:%'`,
+    [id, businessId],
   );
-  return rows[0] ?? null;
+  return result.affectedRows === 1;
 }
 
-export async function findDecisionNote(db, requestId, orderId) {
-  const [rows] = await db.execute(
-    'SELECT decision_note FROM order_requests WHERE id = ? AND order_id = ?',
-    [requestId, orderId],
+/** How many emails already went to an address typed at checkout in the last day. */
+export async function sentToGuest(db, businessId, email) {
+  const [[row]] = await db.execute(
+    `SELECT COUNT(*) AS total FROM orders o
+       JOIN order_notifications n ON n.business_id = o.business_id AND n.order_id = o.id
+      WHERE o.business_id = ? AND o.shipping_email = ? AND n.state = 'sent'
+        AND n.event_key NOT LIKE 'owner:%'
+        AND n.created_at > CURRENT_TIMESTAMP(3) - INTERVAL 1 DAY`,
+    [businessId, email],
   );
-  return rows[0]?.decision_note ?? null;
+  return Number(row.total);
 }

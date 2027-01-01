@@ -2,7 +2,10 @@ import { useState } from 'react';
 import { useAuth } from '../auth/authContext.js';
 import { describeAuthError } from '../auth/authErrors.js';
 import { FormAlert } from '../auth/FormAlert.jsx';
+import { getEmailStatus, resendVerification } from '../auth/recoveryApi.js';
 import { passwordError } from '../auth/validation.js';
+import { useResource } from '../../shared/lib/useResource.js';
+import { Badge } from '../../shared/ui/Badge.jsx';
 import { Button } from '../../shared/ui/Button.jsx';
 import { Card, CardHeader } from '../../shared/ui/Card.jsx';
 import { Field, Input } from '../../shared/ui/form.jsx';
@@ -97,6 +100,48 @@ function ChangePasswordForm() {
   );
 }
 
+/** Whether the sign-in address is confirmed; store alerts only go to a confirmed one. */
+function EmailStatus({ userId }) {
+  const { toast } = useToast();
+  const [pending, setPending] = useState(false);
+  const status = useResource(`email-status:${userId}`, getEmailStatus);
+  if (status.status !== 'ready') return null;
+  const { confirmed, available } = status.data;
+
+  async function resend() {
+    setPending(true);
+    try {
+      await resendVerification();
+      toast({ title: 'Confirmation email sent', body: 'Open the link in it within 48 hours.' });
+    } catch (error) {
+      toast({ title: describeAuthError(error).message, tone: 'error' });
+    }
+    setPending(false);
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-3 border-t border-line px-5 py-4 text-[13px]">
+      <Badge tone={confirmed ? 'success' : 'warning'} dot>
+        {confirmed ? 'Email confirmed' : 'Email not confirmed'}
+      </Badge>
+      {!confirmed && (
+        <>
+          <p className="min-w-0 flex-1 text-muted">
+            {available
+              ? 'Confirm it to receive store alerts.'
+              : 'This server does not send email yet, so it cannot be confirmed now.'}
+          </p>
+          {available && (
+            <Button size="sm" loading={pending} onClick={resend}>
+              Send confirmation email
+            </Button>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 /** The signed-in user's own account. Unlike the other tabs, this one is live. */
 export function AccountTab() {
   const { user, logoutAll } = useAuth();
@@ -123,6 +168,7 @@ export function AccountTab() {
             {(ids) => <Input {...ids} type="email" value={user?.email ?? ''} readOnly />}
           </Field>
         </div>
+        {user && <EmailStatus userId={user.id} />}
       </Card>
       <Card>
         <CardHeader title="Change password" desc="Signs you out on every other device" />

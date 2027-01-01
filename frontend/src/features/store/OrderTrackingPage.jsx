@@ -8,9 +8,10 @@ import { Crumbs } from './Crumbs.jsx';
 import { CourierNote, OrderProgress, Receipt } from './OrderParts.jsx';
 import { longDate } from './orderText.js';
 import { OrderReviews } from './OrderReviews.jsx';
+import { PaymentStatus } from './PaymentStatus.jsx';
 import { savedOrders, trackingPath } from './savedOrders.js';
 import { useStore, useStoreMeta } from './StoreContext.js';
-import { isMissing, trackOrder } from './storeApi.js';
+import { isMissing, sendPayment, trackOrder } from './storeApi.js';
 
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 
@@ -20,7 +21,7 @@ const OrderLine = ({ order }) => (
   </p>
 );
 
-function OrderView({ order, placed, link, token }) {
+function OrderView({ order, placed, link, token, emailUpdates, onOrder }) {
   const { slug } = useStore();
   const { account } = useAccount();
   const [copied, setCopied] = useState(false);
@@ -47,11 +48,20 @@ function OrderView({ order, placed, link, token }) {
           <h1 className="s-head n-h1-page mt-1 [overflow-wrap:anywhere]">
             Thank you, {order.shipTo.name}
           </h1>
-          <p className="s-muted mt-3">
-            Pay {formatMoney(order.total, order.currency)} in cash{' '}
-            {pickup ? 'when you collect your order' : 'when your order arrives'}. The store will
-            call {order.shipTo.phone} to confirm.
-          </p>
+          {order.payment ? (
+            <p role="status" className="s-muted mt-3">
+              Your order has been placed successfully. Payment verification is pending.
+              {emailUpdates
+                ? ' You will receive an email after the store confirms your order.'
+                : ' Keep this page to see when the store confirms your order.'}
+            </p>
+          ) : (
+            <p className="s-muted mt-3">
+              Pay {formatMoney(order.total, order.currency)} in cash{' '}
+              {pickup ? 'when you collect your order' : 'when your order arrives'}. The store will
+              call {order.shipTo.phone} to confirm.
+            </p>
+          )}
           <OrderLine order={order} />
         </div>
       ) : (
@@ -69,6 +79,10 @@ function OrderView({ order, placed, link, token }) {
             <OrderProgress order={order} />
             <CourierNote delivery={order.delivery} />
           </section>
+          <PaymentStatus
+            order={order}
+            onSend={async (payment) => onOrder((await sendPayment(slug, token, payment)).order)}
+          />
           {order.status === 'delivered' && <OrderReviews token={token} />}
         </div>
         <div className="grid min-w-0 gap-6">
@@ -139,6 +153,8 @@ export function OrderTrackingPage() {
         placed={Boolean(state?.placed)}
         link={`${window.location.origin}${trackingPath(slug, token)}`}
         token={token}
+        emailUpdates={tracked.data.emailUpdates !== false}
+        onOrder={(order) => tracked.setData({ ...tracked.data, order })}
       />
     );
 

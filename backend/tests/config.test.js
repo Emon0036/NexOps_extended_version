@@ -80,7 +80,14 @@ describe('loadConfig', () => {
         idleSeconds: 14 * 86400,
         registrationsPerHour: 10,
       },
-      mail: { transport: 'outbox', outboxDir: DEFAULT_MAIL_OUTBOX_DIR, from: 'no-reply@localhost' },
+      mail: {
+        transport: 'outbox',
+        outboxDir: DEFAULT_MAIL_OUTBOX_DIR,
+        from: 'no-reply@localhost',
+        fromName: 'NexOps AI',
+        supportEmail: undefined,
+        apiKey: undefined,
+      },
       commerce: {
         key: undefined,
         origins: [],

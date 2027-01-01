@@ -21,6 +21,13 @@ const PAYMENT = {
   void: ['neutral', 'Void'],
 };
 
+const VERIFICATION = {
+  under_review: ['warning', 'Awaiting verification'],
+  verified: ['success', 'Verified'],
+  rejected: ['danger', 'Rejected'],
+  refunded: ['neutral', 'Refunded'],
+};
+
 const CUSTOMER = {
   vip: ['primary', 'VIP'],
   returning: ['success', 'Returning'],
@@ -38,6 +45,12 @@ export function OrderStatusBadge({ status }) {
 
 export function PaymentBadge({ payment }) {
   const [tone, label] = PAYMENT[payment];
+  return <Badge tone={tone}>{label}</Badge>;
+}
+
+/** Where the owner's check of a wallet payment stands. */
+export function VerificationBadge({ status }) {
+  const [tone, label] = VERIFICATION[status];
   return <Badge tone={tone}>{label}</Badge>;
 }
 

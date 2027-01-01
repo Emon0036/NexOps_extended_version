@@ -39,6 +39,21 @@ export async function updatePasswordHash(db, userId, passwordHash) {
   await db.execute('UPDATE users SET password_hash = ? WHERE id = ?', [passwordHash, userId]);
 }
 
+/** Returns false when the address was confirmed before. @param {Db} db */
+export async function markEmailVerified(db, userId) {
+  const [result] = await db.execute(
+    'UPDATE users SET email_verified_at = CURRENT_TIMESTAMP(3) WHERE id = ? AND email_verified_at IS NULL',
+    [userId],
+  );
+  return result.affectedRows === 1;
+}
+
+/** @param {Db} db */
+export async function isEmailVerified(db, userId) {
+  const [rows] = await db.execute('SELECT email_verified_at FROM users WHERE id = ?', [userId]);
+  return Boolean(rows[0]?.email_verified_at);
+}
+
 /** @param {Db} db */
 export async function insertSession(db, { userId, refreshTokenHash, expiresAt }) {
   const [result] = await db.execute(

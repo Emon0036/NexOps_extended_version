@@ -20,6 +20,7 @@ const FOUNDATION_TABLES = [
   'collection_listings',
   'collections',
   'contact_messages',
+  'contact_replies',
   'conversations',
   'customer_accounts',
   'customer_addresses',
@@ -43,7 +44,9 @@ const FOUNDATION_TABLES = [
   'newsletter_subscribers',
   'order_events',
   'order_items',
+  'order_links',
   'order_notifications',
+  'order_payments',
   'order_request_items',
   'order_requests',
   'orders',
@@ -57,12 +60,15 @@ const FOUNDATION_TABLES = [
   'promotions',
   'sessions',
   'store_content',
+  'store_email_settings',
   'store_listings',
   'store_page_links',
+  'store_payment_methods',
   'storefront_delivery_options',
   'storefront_revision_media',
   'storefront_revisions',
   'storefronts',
+  'user_tokens',
   'users',
   'web_chat_messages',
   'web_chat_sessions',
@@ -132,7 +138,7 @@ describe('repository migrations on a fresh database', () => {
 
   it('are safe to re-run: nothing is applied twice', async () => {
     const rerun = await runMigrations(pool);
-    expect(rerun).toEqual({ applied: [], pending: [], alreadyApplied: 35 });
+    expect(rerun).toEqual({ applied: [], pending: [], alreadyApplied: 36 });
     const status = await runMigrations(pool, { dryRun: true });
     expect(status.pending).toEqual([]);
   });
@@ -140,9 +146,9 @@ describe('repository migrations on a fresh database', () => {
   it('serialize concurrent runs with the migration lock', async () => {
     await resetTestDatabase(pool);
     const [first, second] = await Promise.all([runMigrations(pool), runMigrations(pool)]);
-    expect(first.applied.length + second.applied.length).toBe(35);
+    expect(first.applied.length + second.applied.length).toBe(36);
     const [[{ count }]] = await pool.query('SELECT COUNT(*) AS count FROM schema_migrations');
-    expect(Number(count)).toBe(35);
+    expect(Number(count)).toBe(36);
   });
 
   it('create InnoDB utf8mb4 tables only', async () => {
@@ -186,6 +192,8 @@ describe('repository migrations on a fresh database', () => {
       { name: 'fk_collection_listings_listing', onDelete: 'CASCADE' },
       { name: 'fk_collections_business', onDelete: 'RESTRICT' },
       { name: 'fk_contact_messages_business', onDelete: 'RESTRICT' },
+      { name: 'fk_contact_replies_author', onDelete: 'SET NULL' },
+      { name: 'fk_contact_replies_message', onDelete: 'CASCADE' },
       { name: 'fk_conversations_channel', onDelete: 'RESTRICT' },
       { name: 'fk_conversations_contact', onDelete: 'RESTRICT' },
       { name: 'fk_customer_accounts_store', onDelete: 'RESTRICT' },
@@ -225,7 +233,10 @@ describe('repository migrations on a fresh database', () => {
       { name: 'fk_order_items_order', onDelete: 'CASCADE' },
       { name: 'fk_order_items_product', onDelete: 'RESTRICT' },
       { name: 'fk_order_items_source_product', onDelete: 'RESTRICT' },
+      { name: 'fk_order_links_order', onDelete: 'CASCADE' },
       { name: 'fk_order_notifications_order', onDelete: 'RESTRICT' },
+      { name: 'fk_order_payments_order', onDelete: 'RESTRICT' },
+      { name: 'fk_order_payments_reviewer', onDelete: 'SET NULL' },
       { name: 'fk_order_request_items_item', onDelete: 'RESTRICT' },
       { name: 'fk_order_request_items_request', onDelete: 'CASCADE' },
       { name: 'fk_order_requests_account', onDelete: 'RESTRICT' },
@@ -252,6 +263,8 @@ describe('repository migrations on a fresh database', () => {
       { name: 'fk_revision_media_revision', onDelete: 'CASCADE' },
       { name: 'fk_sessions_user', onDelete: 'CASCADE' },
       { name: 'fk_store_content_business', onDelete: 'RESTRICT' },
+      { name: 'fk_store_email_settings_business', onDelete: 'RESTRICT' },
+      { name: 'fk_store_email_settings_user', onDelete: 'SET NULL' },
       { name: 'fk_store_listings_granted_by', onDelete: 'RESTRICT' },
       { name: 'fk_store_listings_product', onDelete: 'RESTRICT' },
       { name: 'fk_store_listings_revoked_by', onDelete: 'RESTRICT' },
@@ -261,6 +274,8 @@ describe('repository migrations on a fresh database', () => {
       { name: 'fk_store_page_links_linked_by', onDelete: 'RESTRICT' },
       { name: 'fk_store_page_links_revoked_by', onDelete: 'RESTRICT' },
       { name: 'fk_store_page_links_store', onDelete: 'RESTRICT' },
+      { name: 'fk_store_payment_methods_store', onDelete: 'RESTRICT' },
+      { name: 'fk_store_payment_methods_user', onDelete: 'SET NULL' },
       { name: 'fk_storefront_revisions_created_by', onDelete: 'SET NULL' },
       { name: 'fk_storefront_revisions_store', onDelete: 'RESTRICT' },
       { name: 'fk_storefronts_business', onDelete: 'RESTRICT' },
@@ -270,6 +285,7 @@ describe('repository migrations on a fresh database', () => {
       { name: 'fk_storefronts_published_revision', onDelete: 'RESTRICT' },
       { name: 'fk_storefronts_theme_published_by', onDelete: 'SET NULL' },
       { name: 'fk_storefronts_updated_by', onDelete: 'SET NULL' },
+      { name: 'fk_user_tokens_user', onDelete: 'CASCADE' },
       { name: 'fk_web_chat_messages_session', onDelete: 'CASCADE' },
       { name: 'fk_web_chat_messages_staff', onDelete: 'SET NULL' },
       { name: 'fk_web_chat_sessions_account', onDelete: 'CASCADE' },
@@ -308,6 +324,9 @@ describe('repository migrations on a fresh database', () => {
       'collections.uq_collections_business_id',
       'collections.uq_collections_business_slug',
       'contact_messages.PRIMARY',
+      'contact_messages.uq_contact_messages_business_id',
+      'contact_messages.uq_contact_messages_dedupe',
+      'contact_replies.PRIMARY',
       'conversations.PRIMARY',
       'conversations.uq_conversations_business_id',
       'conversations.uq_conversations_external',
@@ -357,8 +376,14 @@ describe('repository migrations on a fresh database', () => {
       'newsletter_subscribers.uq_newsletter_subscribers_unsubscribe',
       'order_events.PRIMARY',
       'order_items.PRIMARY',
+      'order_links.PRIMARY',
+      'order_links.uq_order_links_token',
       'order_notifications.PRIMARY',
+      'order_notifications.uq_order_notifications_dedupe',
       'order_notifications.uq_order_notifications_event',
+      'order_payments.PRIMARY',
+      'order_payments.uq_order_payments_live',
+      'order_payments.uq_order_payments_transaction',
       'order_request_items.PRIMARY',
       'order_requests.PRIMARY',
       'order_requests.uq_order_requests_active',
@@ -392,6 +417,8 @@ describe('repository migrations on a fresh database', () => {
       'sessions.uq_sessions_refresh_token_hash',
       'store_content.PRIMARY',
       'store_content.uq_store_content_slug',
+      'store_email_settings.PRIMARY',
+      'store_email_settings.uq_store_email_settings_token',
       'store_listings.PRIMARY',
       'store_listings.uq_store_listings_business_id',
       'store_listings.uq_store_listings_sku',
@@ -401,6 +428,8 @@ describe('repository migrations on a fresh database', () => {
       'store_page_links.uq_store_page_links_business_id',
       'store_page_links.uq_store_page_links_ref',
       'store_page_links.uq_store_page_links_store_channel',
+      'store_payment_methods.PRIMARY',
+      'store_payment_methods.uq_store_payment_methods_code',
       'storefront_delivery_options.PRIMARY',
       'storefront_delivery_options.uq_delivery_options_business_id',
       'storefront_delivery_options.uq_delivery_options_position',
@@ -410,6 +439,8 @@ describe('repository migrations on a fresh database', () => {
       'storefront_revisions.uq_storefront_revisions_number',
       'storefronts.PRIMARY',
       'storefronts.uq_storefronts_slug',
+      'user_tokens.PRIMARY',
+      'user_tokens.uq_user_tokens_hash',
       'users.PRIMARY',
       'users.uq_users_email',
       'web_chat_messages.PRIMARY',

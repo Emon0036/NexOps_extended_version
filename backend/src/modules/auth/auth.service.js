@@ -3,7 +3,9 @@ import { AppError } from '../../shared/errors.js';
 import { hashPassword, verifyPassword } from '../../shared/security/passwords.js';
 import { hashToken, randomToken, signAccessToken } from '../../shared/security/tokens.js';
 import { insertAuditLog } from '../audit/audit.repository.js';
+import { dispatch } from '../operations/notifications.service.js';
 import * as repo from './auth.repository.js';
+import { queueUserEmail } from './recovery.service.js';
 
 /**
  * A refresh token that was rotated within this window is treated as a concurrent refresh from
@@ -64,7 +66,8 @@ async function revokePresentedSession(conn, presentedRefreshToken) {
  * @param {{ name: string, email: string, password: string }} input  Validated and normalized.
  * @param {{ requestId: string, presentedRefreshToken?: string }} context
  */
-export async function register({ db, auth }, input, context) {
+export async function register(deps, input, context) {
+  const { db, auth } = deps;
   if (auth.registrationMode !== 'open') {
     throw new AppError(
       403,
@@ -74,7 +77,7 @@ export async function register({ db, auth }, input, context) {
   }
   const passwordHash = await hashPassword(input.password, auth.bcryptCost);
   try {
-    return await withTransaction(db, async (conn) => {
+    const { emailId, ...result } = await withTransaction(db, async (conn) => {
       const userId = await repo.insertUser(conn, {
         name: input.name,
         email: input.email,
@@ -89,8 +92,11 @@ export async function register({ db, auth }, input, context) {
         actorUserId: userId,
         requestId: context.requestId,
       });
-      return { user: { id: userId, name: input.name, email: input.email }, tokens };
+      const emailId = await queueUserEmail(conn, userId, 'verify');
+      return { user: { id: userId, name: input.name, email: input.email }, tokens, emailId };
     });
+    void dispatch(deps, emailId);
+    return result;
   } catch (error) {
     if (error?.code === 'ER_DUP_ENTRY') {
       throw new AppError(409, 'EMAIL_TAKEN', 'An account with this email already exists.');
@@ -251,7 +257,8 @@ export async function logoutAll({ db }, { userId }, context) {
  * @param {{ currentPassword: string, newPassword: string }} input
  * @param {{ requestId: string }} context
  */
-export async function changePassword({ db, auth }, { userId }, input, context) {
+export async function changePassword(deps, { userId }, input, context) {
+  const { db, auth } = deps;
   const user = await repo.findUserById(db, userId);
   const ok = await verifyPassword(input.currentPassword, user?.password_hash, auth.bcryptCost);
   if (!user || !ok) {
@@ -274,7 +281,7 @@ export async function changePassword({ db, auth }, { userId }, input, context) {
   }
 
   const passwordHash = await hashPassword(input.newPassword, auth.bcryptCost);
-  const tokens = await withTransaction(db, async (conn) => {
+  const { tokens, emailId } = await withTransaction(db, async (conn) => {
     await repo.findUserById(conn, userId, { forUpdate: true });
     await repo.updatePasswordHash(conn, userId, passwordHash);
     const revoked = await repo.revokeAllUserSessions(conn, userId, 'password_change');
@@ -287,7 +294,8 @@ export async function changePassword({ db, auth }, { userId }, input, context) {
       requestId: context.requestId,
       metadata: { sessionsRevoked: revoked },
     });
-    return created;
+    return { tokens: created, emailId: await queueUserEmail(conn, userId, 'password_changed') };
   });
+  void dispatch(deps, emailId);
   return { user: publicUser(user), tokens };
 }

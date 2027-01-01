@@ -44,12 +44,29 @@ export const reviewBody = z.strictObject({
   body: noLinks(text(5, 2000, 'your review', lines)),
 });
 
+const optionalLine = (max) =>
+  z
+    .union([z.string(), z.null()])
+    .optional()
+    .transform((value) => (value ?? '').replace(/[\p{Cc}\s]+/gu, ' ').trim() || null)
+    .pipe(z.union([z.string().max(max, `Use at most ${max} characters.`), z.null()]));
+
 export const contactBody = z.strictObject({
   name: text(2, 80, 'your name'),
   email: emailSchema,
+  // Older pages send no subject.
+  subject: optionalLine(120),
+  phone: z
+    .union([z.string(), z.null()])
+    .optional()
+    .transform((value) => (value ? value.replace(/[\s().-]/g, '') : '') || null)
+    .pipe(z.union([z.string().regex(/^\+?[0-9]{6,15}$/, 'Enter a valid phone number.'), z.null()])),
+  orderNumber: optionalLine(40),
   message: text(10, 2000, 'your message', lines),
   website: z.string().max(200).optional(),
 });
+
+export const messageReplyBody = z.strictObject({ reply: text(2, 4000, 'your reply', lines) });
 
 export const newsletterBody = z.strictObject({
   email: emailSchema,

@@ -313,15 +313,15 @@ test('a shopper returns part of an order and asks to cancel another; the owner a
     .poll(async () => (await mailsTo(email)).filter((m) => m.subject.includes(second)).length)
     .toBe(2);
   const about = (await mailsTo(email)).filter((m) => m.subject.includes(first));
-  expect(about.map((m) => m.subject.split(first)[1].trim()).sort()).toEqual(
+  expect(about.map((m) => m.subject.split(' – ')[0]).sort()).toEqual(
     [
-      'was placed',
-      'is confirmed',
-      'is on its way',
-      'was delivered',
-      'return request was approved',
-      'return was received',
-      'has a refund recorded',
+      'We received your order',
+      'Your order has been confirmed',
+      'Your order is on its way',
+      'Your order was delivered',
+      'Your return request was approved',
+      'Your returned items arrived',
+      'Your refund was recorded',
     ].sort(),
   );
   await buyer.goto(`/store/${slug}/account/profile`);

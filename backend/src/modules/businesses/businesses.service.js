@@ -2,6 +2,7 @@ import { withTransaction } from '../../db/pool.js';
 import { AppError } from '../../shared/errors.js';
 import { hasCapability } from '../../shared/security/permissions.js';
 import { insertAuditLog } from '../audit/audit.repository.js';
+import { enqueueEmail } from '../operations/notifications.repository.js';
 import { paidOrder, receivedAmount } from '../operations/reportRange.js';
 import * as repo from './businesses.repository.js';
 
@@ -185,6 +186,8 @@ export async function inviteMember(db, membership, actor, input) {
       requestId: actor.requestId,
       metadata: { role: input.role },
     });
+    // The invitation also waits in NexOps, so nothing depends on this email arriving.
+    await enqueueEmail(conn, { businessId, subjectId: id, eventKey: 'team:invite' });
     return id;
   });
   return toInvitation(await repo.findInvitation(db, businessId, invitationId));

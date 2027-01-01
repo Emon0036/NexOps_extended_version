@@ -1,5 +1,6 @@
 import { Copy, ExternalLink } from 'lucide-react';
 import { useState } from 'react';
+import { useSearchParams } from 'react-router';
 import { useBusiness } from '../../app/businessContext.js';
 import { describeAuthError } from '../auth/authErrors.js';
 import { useResource } from '../../shared/lib/useResource.js';
@@ -12,6 +13,8 @@ import { useToast } from '../../shared/ui/Toast.jsx';
 import { CollectionsPanel } from './CollectionsPanel.jsx';
 import { CommunityPanel } from './CommunityPanel.jsx';
 import { ContentPanel } from './ContentPanel.jsx';
+import { EmailPanel } from './EmailPanel.jsx';
+import { PaymentsPanel } from './PaymentsPanel.jsx';
 import { PromotionsPanel } from './PromotionsPanel.jsx';
 import { StoreEditor } from './editor/StoreEditor.jsx';
 import { PagesPanel } from './PagesPanel.jsx';
@@ -107,7 +110,9 @@ function StoreStatus({ data, canManage, onChange }) {
 
 export default function StorefrontPage() {
   const { business, role } = useBusiness();
-  const [tab, setTab] = useState('settings');
+  const [params] = useSearchParams();
+  // Store alert emails link straight to the email tab.
+  const [tab, setTab] = useState(params.get('tab') === 'email' ? 'email' : 'settings');
   const resource = useResource(`storefront:${business.id}`, (signal) =>
     getStorefront(business.id, signal),
   );
@@ -147,6 +152,8 @@ export default function StorefrontPage() {
               { value: 'collections', label: 'Collections' },
               { value: 'pages', label: 'Pages' },
               { value: 'promotions', label: 'Promotions' },
+              ...(canPublish ? [{ value: 'payments', label: 'Payments' }] : []),
+              { value: 'email', label: 'Email notifications' },
               { value: 'content', label: 'Content' },
               { value: 'community', label: 'Reviews and Q&A' },
             ]}
@@ -178,6 +185,14 @@ export default function StorefrontPage() {
             {tab === 'promotions' && (
               <PromotionsPanel businessId={business.id} canManage={canManage} />
             )}
+            {tab === 'payments' && canPublish && (
+              <PaymentsPanel
+                businessId={business.id}
+                canManage={canManage}
+                onOpenSettings={() => setTab('settings')}
+              />
+            )}
+            {tab === 'email' && <EmailPanel businessId={business.id} canManage={canManage} />}
             {tab === 'content' && <ContentPanel businessId={business.id} canPublish={canManage} />}
             {tab === 'community' && (
               <CommunityPanel businessId={business.id} canModerate={canPublish} />
@@ -197,6 +212,7 @@ export default function StorefrontPage() {
                 businessName={business.name}
                 data={data}
                 canManage={canManage}
+                onOpenPayments={canPublish ? () => setTab('payments') : null}
                 onSaved={resource.setData}
               />
             ) : tab === 'products' ? (

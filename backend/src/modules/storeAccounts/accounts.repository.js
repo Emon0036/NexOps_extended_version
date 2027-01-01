@@ -93,7 +93,7 @@ export async function closeAccount(conn, businessId, accountId) {
       key,
     );
   const [orders] = await conn.execute(
-    `UPDATE orders SET customer_account_id = NULL, updated_at = updated_at
+    `UPDATE orders SET customer_account_id = NULL, emails_off = TRUE, updated_at = updated_at
       WHERE business_id = ? AND customer_account_id = ?`,
     key,
   );
@@ -185,6 +185,15 @@ export async function insertToken(
      VALUES (?, ?, ?, ?, ?, ?)`,
     [businessId, accountId, purpose, tokenHash, newEmail ?? null, expiresAt],
   );
+}
+
+export async function hasLiveToken(db, businessId, accountId, purpose) {
+  const [rows] = await db.execute(
+    `SELECT 1 FROM customer_tokens
+      WHERE business_id = ? AND account_id = ? AND purpose = ? AND used_at IS NULL LIMIT 1`,
+    [businessId, accountId, purpose],
+  );
+  return rows.length > 0;
 }
 
 /** Marks every unused token of these purposes as used, so only the newest link works. */

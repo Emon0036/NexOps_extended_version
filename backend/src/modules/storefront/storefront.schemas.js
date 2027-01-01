@@ -136,9 +136,12 @@ export const settingsBody = z.strictObject({
     )
     .max(MAX_DELIVERY_OPTIONS, `Add at most ${MAX_DELIVERY_OPTIONS} delivery options.`),
   aiChatEnabled: z.boolean(),
-  // Cash on delivery is the only payment method until an approved gateway is connected.
-  codEnabled: z.boolean().optional().default(true),
-  codNote: optionalText(200),
+  // Cash on delivery. Left out, it stays as it is; the Payments tab saves it with the wallets.
+  codEnabled: z.boolean().optional(),
+  codNote: z
+    .union([z.string().trim().max(200, 'Use at most 200 characters.'), z.null()])
+    .optional()
+    .transform((value) => (value === undefined ? undefined : value || null)),
   guestCheckout: z.boolean().optional().default(true),
   // Days after delivery in which a signed-in customer may ask to return items; 0 turns it off.
   returnWindowDays: z.number().int().min(0).max(90).optional().default(7),

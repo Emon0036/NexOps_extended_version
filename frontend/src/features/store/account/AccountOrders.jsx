@@ -5,9 +5,10 @@ import { formatMoney } from '../../../shared/lib/money.js';
 import { useResource } from '../../../shared/lib/useResource.js';
 import { CourierNote, OrderProgress, Receipt } from '../OrderParts.jsx';
 import { longDate, statusLabel } from '../orderText.js';
+import { PaymentStatus } from '../PaymentStatus.jsx';
 import { useStore } from '../StoreContext.js';
 import { useAccount } from './AccountContext.js';
-import { getAccountOrder, listAccountOrders } from './accountApi.js';
+import { getAccountOrder, listAccountOrders, sendAccountPayment } from './accountApi.js';
 import { OrderActions, OrderRequests } from './OrderRequests.jsx';
 import { useAccountAction } from './useAccountAction.js';
 
@@ -175,6 +176,17 @@ export function AccountOrderView({ orderNumber }) {
       <OrderActions order={order} />
       <OrderProgress order={order} />
       <CourierNote delivery={order.delivery} />
+      {order.payment && (
+        <div className="mt-6">
+          <PaymentStatus
+            order={order}
+            onSend={async (payment) => {
+              const sent = await run(() => sendAccountPayment(slug, orderNumber, payment));
+              loaded.setData({ ...loaded.data, order: sent.order });
+            }}
+          />
+        </div>
+      )}
       <Receipt order={order} />
       <OrderRequests
         order={order}

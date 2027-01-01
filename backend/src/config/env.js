@@ -57,8 +57,8 @@ const envSchema = z
     REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(30).default(7),
     // 12 takes about 210 ms per hash on the development machine (benchmarked in Phase 03).
     BCRYPT_COST: z.coerce.number().int().min(4).max(15).default(12),
-    // 'closed' refuses self-service sign-up. Production must stay closed until email
-    // verification and password recovery exist (see docs/SECURITY.md).
+    // 'closed' refuses self-service sign-up, the only choice in production: opening it to the
+    // public is a separate decision.
     REGISTRATION_MODE: z.enum(['open', 'closed']).default('open'),
 
     // --- Facebook Messenger (Phase 06) ---
@@ -139,10 +139,21 @@ const envSchema = z
     CUSTOMER_REGISTRATIONS_PER_HOUR: z.coerce.number().int().min(1).max(1000).default(10),
     // Account email (verification, password reset). 'outbox' writes each message as a .eml file
     // to MAIL_OUTBOX_DIR for local development and is refused in production; 'disabled' sends
-    // nothing. Live delivery needs an approved sender and a provider transport (not built yet).
-    MAIL_TRANSPORT: optionalEnv(z.enum(['outbox', 'disabled'])),
+    // nothing. 'resend' delivers through Resend and needs RESEND_API_KEY and a MAIL_FROM address
+    // that is verified there (docs/payment-email/RESEND_SETUP.md).
+    MAIL_TRANSPORT: optionalEnv(z.enum(['resend', 'outbox', 'disabled'])),
+    RESEND_API_KEY: optionalEnv(z.string().trim().min(20).max(200).regex(/^\S+$/)),
     MAIL_OUTBOX_DIR: optionalEnv(z.string().min(1).max(500)),
     MAIL_FROM: optionalEnv(z.email().max(254)),
+    MAIL_FROM_NAME: optionalEnv(
+      z
+        .string()
+        .trim()
+        .min(1)
+        .max(70)
+        .regex(/^[^\p{Cc}<>"]+$/u, 'must be plain text'),
+    ),
+    SUPPORT_EMAIL: optionalEnv(z.email().max(254)),
   })
   .superRefine((env, ctx) => {
     if (env.NODE_ENV === 'production' && !env.APP_ORIGIN.startsWith('https://')) {
@@ -158,6 +169,15 @@ const envSchema = z
         path: ['MAIL_TRANSPORT'],
         message: 'outbox is for local development only',
       });
+    }
+    if (env.MAIL_TRANSPORT === 'resend') {
+      for (const key of ['RESEND_API_KEY', 'MAIL_FROM'])
+        if (!env[key])
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message: 'is required when MAIL_TRANSPORT is resend',
+          });
     }
     if (env.JWT_ACCESS_SECRET && env.JWT_ACCESS_SECRET === env.CSRF_SECRET) {
       ctx.addIssue({
@@ -274,7 +294,7 @@ const envSchema = z
       ctx.addIssue({
         code: 'custom',
         path: ['REGISTRATION_MODE'],
-        message: "must be 'closed' in production until email verification and recovery exist",
+        message: "must be 'closed' in production",
       });
     }
   });
@@ -297,7 +317,7 @@ const envSchema = z
  * @property {Readonly<MailConfig>} mail
  */
 
-/** @typedef {{ transport: 'outbox' | 'disabled', outboxDir: string, from: string }} MailConfig */
+/** @typedef {{ transport: 'resend' | 'outbox' | 'disabled', outboxDir: string, from: string, fromName: string, supportEmail?: string, apiKey?: string }} MailConfig */
 /** @typedef {{ key?: string, origins: string[], trackingTtlDays: number, checkoutOrdersPer10Min: number }} CommerceConfig */
 
 /** @typedef {{ driver: 'local' | 'database', localDir: string, maxUploadBytes: number }} MediaConfig */
@@ -407,6 +427,9 @@ export function loadConfig(source = process.env) {
       transport: env.MAIL_TRANSPORT ?? (env.NODE_ENV === 'development' ? 'outbox' : 'disabled'),
       outboxDir: env.MAIL_OUTBOX_DIR ?? DEFAULT_MAIL_OUTBOX_DIR,
       from: env.MAIL_FROM ?? 'no-reply@localhost',
+      fromName: env.MAIL_FROM_NAME ?? 'NexOps AI',
+      supportEmail: env.SUPPORT_EMAIL,
+      apiKey: env.RESEND_API_KEY,
     }),
     commerce: Object.freeze({
       key: env.COMMERCE_ENCRYPTION_KEY,

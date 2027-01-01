@@ -128,3 +128,18 @@ export async function withTransaction(pool, work) {
     if (!destroyed) connection.release();
   }
 }
+
+/**
+ * Repeats a whole transaction when MySQL chose it as the victim of a deadlock. MySQL has rolled it
+ * back by then, so nothing is done twice.
+ * @template T @param {() => Promise<T>} run @param {number} [retries] @returns {Promise<T>}
+ */
+export async function retryDeadlock(run, retries = 2) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await run();
+    } catch (error) {
+      if (error?.code !== 'ER_LOCK_DEADLOCK' || attempt >= retries) throw error;
+    }
+  }
+}

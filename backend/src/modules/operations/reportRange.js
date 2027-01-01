@@ -1,11 +1,13 @@
 import { containsPattern } from '../../shared/sql.js';
 // No tenant timezone setting yet. Reporting days use Bangladesh time (UTC+06).
+// A demo order is practice: no money was ever meant to move, so no money report counts it.
 export const eligibleOrder =
-  "o.status NOT IN ('cancelled','returned') AND o.payment_status NOT IN ('void','refunded')";
+  "o.status NOT IN ('cancelled','returned') AND o.payment_status NOT IN ('void','refunded') AND o.is_demo=FALSE";
 export const paidOrder = eligibleOrder + " AND o.payment_status='paid'";
 /** Money kept from an order: its total less what staff recorded as given back. */
 export const receivedAmount = '(o.total-o.refunded_amount)';
-export const refundedOrder = "(o.payment_status='refunded' OR o.refunded_amount>0)";
+export const refundedOrder =
+  "((o.payment_status='refunded' OR o.refunded_amount>0) AND o.is_demo=FALSE)";
 /** Eligible orders whose money has not been recorded as received. */
 export const unpaidOrder = eligibleOrder + " AND o.payment_status IN ('pending','cod')";
 /** The part of it that a courier or rider still has to hand over. */
@@ -35,6 +37,16 @@ const FULFILLMENT = {
   // Still waiting for the supplying business to pack its part.
   to_pack: `o.status IN ('pending','confirmed','processing') AND EXISTS (${SUPPLIED_LINE} AND i.packed_at IS NULL)`,
 };
+const ANY_PAYMENT =
+  'SELECT 1 FROM order_payments p WHERE p.business_id=o.business_id AND p.order_id=o.id';
+/** Where the owner's check of a wallet payment stands. */
+const VERIFICATION = {
+  awaiting: `EXISTS (${ANY_PAYMENT} AND p.status='under_review')`,
+  verified: `EXISTS (${ANY_PAYMENT} AND p.status='verified')`,
+  rejected: `EXISTS (${ANY_PAYMENT} AND p.status='rejected') AND NOT EXISTS (${ANY_PAYMENT} AND p.status<>'rejected')`,
+  refunded: `EXISTS (${ANY_PAYMENT} AND p.status='refunded')`,
+};
+export const VERIFICATION_FILTERS = Object.keys(VERIFICATION);
 export const FULFILLMENT_FILTERS = Object.keys(FULFILLMENT);
 export const ORDER_SCOPES = Object.keys(SCOPES);
 export function bounds({ from, to }) {
@@ -60,6 +72,7 @@ export function orderFilter(
     fulfillment,
     deliveryKind,
     request,
+    verification,
   },
   businessId,
 ) {
@@ -120,6 +133,7 @@ export function orderFilter(
     clauses.push('o.delivery_kind=?');
     params.push(deliveryKind);
   }
+  if (verification) clauses.push(VERIFICATION[verification]);
   if (request) clauses.push('EXISTS (SELECT 1 FROM order_requests r WHERE r.active_order_id=o.id)');
   if (search) {
     clauses.push('(o.order_number LIKE ? OR c.name LIKE ?)');

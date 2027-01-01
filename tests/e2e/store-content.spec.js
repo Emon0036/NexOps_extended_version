@@ -237,6 +237,7 @@ test('published content, verified reviews, questions, contact and newsletter', a
   await shop.goto(`/store/${SLUG}/contact`);
   await shop.getByLabel('Your name').fill('Tania');
   await shop.getByLabel('Email address').fill(email);
+  await shop.getByLabel('Subject').fill('Round mats');
   await shop.getByLabel('Message', { exact: true }).fill('Do you make round mats as well?');
   await capture(shop, 'contact');
   await shop.getByRole('button', { name: 'Send message' }).click();

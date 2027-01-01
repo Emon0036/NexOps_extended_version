@@ -262,7 +262,7 @@ test('DEMO.md from a fresh session: two stores, guest COD order, admin, isolatio
   await page.goto(`/app/${elora.id}/integrations`);
   await expect(page.getByRole('heading', { name: 'AI assistant' })).toBeVisible();
   await expect(page.getByText('Not configured').first()).toBeVisible();
-  await expect(page.getByText(/orders are cash on delivery/)).toBeVisible();
+  await expect(page.getByText(/Payment and delivery connections are not active/)).toBeVisible();
   await audit(page, 'integrations');
   await page.screenshot({
     path: 'screenshots/commerce-e08/demo-5-integrations-1440.png',

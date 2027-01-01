@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router';
+import { useLinkToken } from '../../../shared/lib/useLinkToken.js';
 import { describeAuthError } from '../../auth/authErrors.js';
 import { useStore, useStoreMeta } from '../StoreContext.js';
 import { StoreLogo } from '../StoreLogo.jsx';
@@ -70,20 +71,6 @@ function AuthShell({ title, intro, children, footer, tab, query = '' }) {
       </div>
     </div>
   );
-}
-
-/** Reads `#token=` from an emailed link once, then removes it from the address bar and history. */
-function useLinkToken() {
-  const { hash, pathname } = useLocation();
-  const [token] = useState(() => new URLSearchParams(hash.slice(1)).get('token') ?? '');
-  useEffect(() => {
-    if (!hash) return;
-    const opened = new URLSearchParams(hash.slice(1)).get('token');
-    // Another link opened in this tab changes only the fragment, so the page starts over for it.
-    if (opened && opened !== token) window.location.reload();
-    else window.history.replaceState(window.history.state, '', pathname);
-  }, [hash, pathname, token]);
-  return token;
 }
 
 function useAuthForm(initial) {

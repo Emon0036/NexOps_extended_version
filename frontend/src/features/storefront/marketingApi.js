@@ -37,5 +37,7 @@ export const listContactMessages = (id, signal) =>
   apiRequest(`${store(id)}/contact-messages`, { signal });
 export const deleteContactMessage = (id, messageId) =>
   send('DELETE', `${store(id)}/contact-messages/${messageId}`);
+export const replyToContactMessage = (id, messageId, reply) =>
+  send('POST', `${store(id)}/contact-messages/${messageId}/reply`, { reply });
 export const setContactMessageStatus = (id, messageId, status) =>
   send('PATCH', `${store(id)}/contact-messages/${messageId}`, { status });

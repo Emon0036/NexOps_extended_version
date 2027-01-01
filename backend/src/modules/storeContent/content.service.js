@@ -1,9 +1,11 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { withTransaction } from '../../db/pool.js';
 import { AppError } from '../../shared/errors.js';
 import { hasCapability } from '../../shared/security/permissions.js';
 import { hashToken, randomToken } from '../../shared/security/tokens.js';
 import { insertAuditLog } from '../audit/audit.repository.js';
+import { enqueueEmail } from '../operations/notifications.repository.js';
+import { dispatch } from '../operations/notifications.service.js';
 import { findTrackedOrder } from '../storefront/checkout.repository.js';
 import { findPublicProduct, findPublishedStore } from '../storefront/storefront.repository.js';
 import * as repo from './content.repository.js';
@@ -408,30 +410,114 @@ export async function sendContactMessage(db, slug, input) {
     [store.businessId],
   );
   if (Number(total) >= MAX_PENDING) throw queueFull();
-  await db.execute(
-    'INSERT INTO contact_messages (business_id, name, email, message) VALUES (?, ?, ?, ?)',
-    [store.businessId, input.name, input.email, input.message],
-  );
+  // The same text from the same address on one day is one message, however often it is sent.
+  const day = new Date().toISOString().slice(0, 10);
+  const dedupe = createHash('sha256')
+    .update(JSON.stringify([day, input.email, input.subject, input.message]))
+    .digest();
+  await withTransaction(db, async (conn) => {
+    let id;
+    try {
+      const [result] = await conn.execute(
+        `INSERT INTO contact_messages
+           (business_id, name, email, phone, subject, order_number, message, dedupe_hash)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          store.businessId,
+          input.name,
+          input.email,
+          input.phone,
+          input.subject,
+          input.orderNumber,
+          input.message,
+          dedupe,
+        ],
+      );
+      id = String(result.insertId);
+    } catch (error) {
+      if (error?.code === 'ER_DUP_ENTRY') return;
+      throw error;
+    }
+    await enqueueEmail(conn, {
+      businessId: store.businessId,
+      subjectId: id,
+      eventKey: 'contact:owner',
+    });
+    // One receipt an hour for each address, so the form cannot be used to flood someone.
+    await enqueueEmail(conn, {
+      businessId: store.businessId,
+      subjectId: id,
+      eventKey: 'contact:ack',
+      dedupeKey: `ack:${store.businessId}:${createHash('sha256').update(input.email).digest('hex').slice(0, 32)}:${new Date().toISOString().slice(0, 13)}`,
+    });
+  });
   return { received: true };
 }
 
 export async function listMessages(db, m, { status }) {
   const [rows] = await db.execute(
-    `SELECT id, name, email, message, status, created_at FROM contact_messages
+    `SELECT id, name, email, phone, subject, order_number, message, status, created_at
+       FROM contact_messages
       WHERE business_id = ? ${status ? 'AND status = ?' : ''}
       ORDER BY status = 'new' DESC, created_at DESC, id DESC LIMIT 100`,
     status ? [m.businessId, status] : [m.businessId],
   );
+  const [replies] = rows.length
+    ? await db.query(
+        `SELECT r.id, r.message_id, r.body, r.created_at, u.name AS author,
+                (SELECT n.state FROM order_notifications n
+                  WHERE n.business_id = r.business_id AND n.subject_id = r.id
+                    AND n.event_key = 'contact:reply' ORDER BY n.id DESC LIMIT 1) AS delivery
+           FROM contact_replies r LEFT JOIN users u ON u.id = r.author_user_id
+          WHERE r.business_id = ? AND r.message_id IN (?) ORDER BY r.id`,
+        [m.businessId, rows.map((r) => r.id)],
+      )
+    : [[]];
   return {
     messages: rows.map((r) => ({
       id: String(r.id),
       name: r.name,
       email: r.email,
+      phone: r.phone,
+      subject: r.subject,
+      orderNumber: r.order_number,
       message: r.message,
       status: r.status,
       date: iso(r.created_at),
+      replies: replies
+        .filter((reply) => String(reply.message_id) === String(r.id))
+        .map((reply) => ({
+          id: String(reply.id),
+          text: reply.body,
+          author: reply.author,
+          date: iso(reply.created_at),
+          delivery: reply.delivery,
+        })),
     })),
   };
+}
+
+/** Answers by email. The reply goes only to the address on the message. */
+export async function replyToMessage(deps, m, actor, id, reply) {
+  const { db, mailer } = deps;
+  if (!mailer.enabled)
+    throw new AppError(503, 'MAIL_UNAVAILABLE', 'NexOps cannot send email right now.');
+  const emailId = await withTransaction(db, async (conn) => {
+    await update(conn, 'contact_messages', m.businessId, id, { status: 'done' });
+    const [result] = await conn.execute(
+      `INSERT INTO contact_replies (business_id, message_id, body, author_user_id)
+       VALUES (?, ?, ?, ?)`,
+      [m.businessId, id, reply, actor.userId],
+    );
+    await audit(conn, m.businessId, actor, 'contact_message.replied', 'contact_message', id);
+    return enqueueEmail(conn, {
+      businessId: m.businessId,
+      subjectId: String(result.insertId),
+      eventKey: 'contact:reply',
+    });
+  });
+  await dispatch(deps, emailId);
+  return listMessages(db, m, {});
 }
 
 export async function setMessageStatus(db, m, actor, id, status) {
@@ -460,10 +546,11 @@ export async function deleteMessage(db, m, actor, id) {
 // Newsletter: double opt-in
 
 /**
- * There is no verified live email provider, so delivery is never claimed: the local outbox and
- * test mailers are reported the same way.
+ * Only a real provider counts as live. The local outbox and test mailers reach nobody, so they are
+ * reported as unverified.
  */
-const deliveryState = (mailer) => (mailer.enabled ? 'unverified' : 'disabled');
+const deliveryState = (mailer) =>
+  mailer.transport === 'resend' ? 'live' : mailer.enabled ? 'unverified' : 'disabled';
 
 /**
  * Same answer for a new, pending and subscribed address, so the form cannot be used to find out

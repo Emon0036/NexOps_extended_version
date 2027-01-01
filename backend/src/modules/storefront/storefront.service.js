@@ -8,6 +8,7 @@ import { findProduct } from '../operations/operations.repository.js';
 import { publishedContentKinds } from '../storeContent/content.repository.js';
 import { applyProductSharedFields, ownAssignments } from './shared.service.js';
 import { storeSlugTaken } from './shared.repository.js';
+import { publicMethods } from '../payments/paymentSettings.service.js';
 import * as repo from './storefront.repository.js';
 import { catalogItem, parseJson, publicImage } from './publicShapes.js';
 import { assertReferences, resolvePublishedTheme, resolveTheme } from './theme.service.js';
@@ -98,7 +99,8 @@ export async function saveSettings(db, m, actor, input) {
       const values = {
         ...input,
         aiChatEnabled: input.aiChatEnabled ? 1 : 0,
-        codEnabled: input.codEnabled ? 1 : 0,
+        codEnabled: (input.codEnabled ?? Boolean(existing?.cod_enabled ?? true)) ? 1 : 0,
+        codNote: input.codNote === undefined ? (existing?.cod_note ?? null) : input.codNote,
         guestCheckout: input.guestCheckout ? 1 : 0,
       };
       if (existing) await repo.updateStorefront(conn, m.businessId, actor.userId, values);
@@ -123,7 +125,7 @@ export async function saveSettings(db, m, actor, input) {
         slug: input.slug,
         slugChanged: existing ? existing.slug !== input.slug : true,
         aiChatEnabled: input.aiChatEnabled,
-        codEnabled: input.codEnabled,
+        ...(input.codEnabled === undefined ? {} : { codEnabled: input.codEnabled }),
         guestCheckout: input.guestCheckout,
         returnWindowDays: input.returnWindowDays,
       },
@@ -319,13 +321,14 @@ async function requirePublishedStore(db, slug) {
  * (with private image URLs), so both render through one renderer.
  */
 async function buildStoreDto(db, store, { theme, preview = false }) {
-  const [options, media, categories, collections, pages, content] = await Promise.all([
+  const [options, media, categories, collections, pages, content, wallets] = await Promise.all([
     repo.listDeliveryOptions(db, store.business_id),
     repo.findMediaForStore(db, store.business_id, [store.logo_media_id, store.hero_media_id]),
     repo.listPublicCategories(db, store.business_id),
     repo.listPublicCollections(db, store.business_id),
     repo.listPublicPages(db, store.business_id),
     publishedContentKinds(db, store.business_id),
+    publicMethods(db, store.business_id, store.currency),
   ]);
   const byId = new Map(media.map((r) => [String(r.id), r]));
   const image = (id) => {
@@ -373,7 +376,13 @@ async function buildStoreDto(db, store, { theme, preview = false }) {
       aiChatEnabled: Boolean(store.ai_chat_enabled),
       // Online payment stays off: no approved payment gateway is connected (see RUNBOOK).
       payment: {
-        cod: { enabled: Boolean(store.cod_enabled), note: store.cod_note },
+        cod: {
+          enabled: Boolean(store.cod_enabled),
+          note: store.cod_note,
+          position: Number(store.cod_position),
+        },
+        // Manual: the shopper pays in the provider's app and the owner checks it.
+        wallets,
         online: { enabled: false },
       },
       checkout: { guest: Boolean(store.guest_checkout) },

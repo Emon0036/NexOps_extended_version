@@ -77,6 +77,7 @@ describe('loadMigrations', () => {
       '0033_media_blobs',
       '0034_add_messenger_scan_mode',
       '0035_add_unknown_delivery_review',
+      '0036_payments_and_email',
     ]);
     for (const migration of migrations) {
       expect(migration.checksum).toMatch(/^[0-9a-f]{64}$/);

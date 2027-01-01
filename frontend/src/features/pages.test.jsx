@@ -9,17 +9,6 @@ beforeEach(() => {
   mockApi();
 });
 
-describe('password reset', () => {
-  it('is marked unavailable, without promising an email', async () => {
-    mockApi({ user: null });
-    renderRoute('/forgot-password');
-    const button = await screen.findByRole('button', { name: /send reset link/i });
-    expect(button).toHaveAttribute('aria-disabled', 'true');
-    expect(button).toHaveAccessibleName(/unavailable/i);
-    expect(screen.queryByText(/we.ll email you/i)).not.toBeInTheDocument();
-  });
-});
-
 describe('onboarding', () => {
   it('validates the profile, then creates the business and opens it', async () => {
     const user = userEvent.setup();

@@ -18,11 +18,13 @@ import {
   receiveRequestItems,
   recordRefund,
   returnOrderItems,
+  reviewPayment,
   updateDelivery,
 } from '../operations/operationsApi.js';
 import { optionText } from '../store/checkoutModel.js';
 import { CustomerRequests } from './CustomerRequests.jsx';
 import { PartRefund } from './PartRefund.jsx';
+import { PaymentReview } from './PaymentReview.jsx';
 import { ReturnItems } from './ReturnItems.jsx';
 import { RETURN_REASONS, RETURN_REASON_LABEL } from './returnReasons.js';
 
@@ -65,6 +67,8 @@ const RETURNABLE = new Set(['shipped', 'delivered']);
 const UNPAID = new Set(['pending', 'cod']);
 const SOURCE_NAME = { storefront: 'online store', external: 'connected store', manual: 'staff' };
 const PAYMENT_EVENT = {
+  under_review: 'Payment details sent by the customer',
+  rejected: 'Payment rejected',
   paid: 'Payment recorded as received',
   void: 'Payment voided, nothing to collect',
   refunded: 'Refund recorded',
@@ -159,7 +163,14 @@ function DeliveryForm({ order, onSave, saving }) {
   );
 }
 
-export function OrderDetail({ businessId, orderId, canWrite, onClose, onChanged }) {
+export function OrderDetail({
+  businessId,
+  orderId,
+  canWrite,
+  canVerify = false,
+  onClose,
+  onChanged,
+}) {
   const { toast } = useToast();
   const detail = useResource(`order:${businessId}:${orderId}`, (s) =>
     getOrder(businessId, orderId, s),
@@ -246,9 +257,23 @@ export function OrderDetail({ businessId, orderId, canWrite, onClose, onChanged 
     (r) => r.kind === 'return' && r.status === 'approved',
   );
 
+  const review = (id, body) =>
+    run(
+      body.decision,
+      () => reviewPayment(businessId, orderId, id, body),
+      (o) =>
+        body.decision === 'verified'
+          ? `Payment verified, order ${o.orderNumber} confirmed`
+          : 'The customer was told why',
+    );
+  const wallet = order?.payments?.[0];
+  // A wallet order is confirmed by verifying its payment, never around it.
+  const unverified = Boolean(wallet) && order.paymentStatus !== 'paid';
+  const next = (NEXT[order?.status] ?? []).filter((s) => !(s === 'confirmed' && unverified));
+
   const money = (amount) => formatMoney(amount, order?.currency);
   const footer =
-    canWrite && order && NEXT[order.status] ? (
+    canWrite && order && next.length > 0 ? (
       confirming ? (
         <div className="grid w-full gap-3">
           <p className="text-[13px] text-muted">
@@ -283,7 +308,15 @@ export function OrderDetail({ businessId, orderId, canWrite, onClose, onChanged 
               )}
             </Field>
           )}
-          <Field label={confirming === 'returned' ? 'Note' : 'Reason'} optional>
+          <Field
+            label={confirming === 'returned' ? 'Note' : 'Reason'}
+            optional
+            hint={
+              confirming === 'cancelled'
+                ? 'If this customer gets order emails, your reason is included in the email.'
+                : undefined
+            }
+          >
             {(ids) => (
               <Input
                 {...ids}
@@ -308,7 +341,7 @@ export function OrderDetail({ businessId, orderId, canWrite, onClose, onChanged 
         </div>
       ) : (
         <div className="flex w-full flex-wrap justify-end gap-2">
-          {[...NEXT[order.status]]
+          {[...next]
             .sort((a, b) => Number(NEEDS_CONFIRM.has(b)) - Number(NEEDS_CONFIRM.has(a)))
             .map((status) => (
               <Button
@@ -332,7 +365,9 @@ export function OrderDetail({ businessId, orderId, canWrite, onClose, onChanged 
   // What staff can record about money. Nothing here moves money; it notes what happened.
   const paymentAction =
     canWrite && order
-      ? UNPAID.has(order.paymentStatus) && !CLOSED.has(order.status)
+      ? UNPAID.has(order.paymentStatus) &&
+        !CLOSED.has(order.status) &&
+        (!wallet || (canVerify && wallet.status !== 'under_review'))
         ? { status: 'paid', label: 'Record payment received' }
         : order.paymentStatus === 'paid' && CLOSED.has(order.status)
           ? { status: 'refunded', label: 'Record refund' }
@@ -360,7 +395,7 @@ export function OrderDetail({ businessId, orderId, canWrite, onClose, onChanged 
           <div className="flex flex-wrap items-center gap-3">
             <OrderStatusBadge status={order.status} />
             <PaymentBadge payment={order.paymentStatus} />
-            <span className="text-muted">{order.paymentMethod}</span>
+            <span className="text-muted">{wallet?.providerName ?? order.paymentMethod}</span>
             <SourceLabel source={order.source} />
             {order.referral && (
               <span className="text-muted">Came from the Page {order.referral}</span>
@@ -373,6 +408,15 @@ export function OrderDetail({ businessId, orderId, canWrite, onClose, onChanged 
             busy={pending}
             onDecide={decide}
             onReceive={receive}
+          />
+
+          <PaymentReview
+            key={wallet?.id}
+            order={order}
+            money={money}
+            canVerify={canVerify}
+            busy={pending}
+            onReview={review}
           />
 
           <div className="grid gap-6 sm:grid-cols-2">
@@ -520,7 +564,9 @@ export function OrderDetail({ businessId, orderId, canWrite, onClose, onChanged 
               Payment
             </h3>
             <p>
-              {order.paymentMethod === 'COD' ? 'Cash on delivery' : order.paymentMethod}
+              {order.paymentMethod === 'COD'
+                ? 'Cash on delivery'
+                : (wallet?.providerName ?? order.paymentMethod)}
               {' · '}
               <PaymentBadge payment={order.paymentStatus} />
               {order.paidAt && (

@@ -17,6 +17,8 @@ import { operationsRoutes } from './modules/operations/operations.routes.js';
 import { recordsRoutes } from './modules/records/records.routes.js';
 import { storeAccountRoutes } from './modules/storeAccounts/accounts.routes.js';
 import { storefrontRoutes } from './modules/storefront/storefront.routes.js';
+import { emailRoutes } from './modules/email/email.routes.js';
+import { paymentRoutes } from './modules/payments/payments.routes.js';
 import { promotionRoutes } from './modules/promotions/promotions.routes.js';
 import { storeContentRoutes } from './modules/storeContent/content.routes.js';
 import { webChatRoutes } from './modules/webchat/webchat.routes.js';
@@ -51,6 +53,8 @@ export function apiRouteDefinitions(deps) {
     ...aiRoutes(deps),
     ...storefrontRoutes(deps),
     ...storeAccountRoutes(deps),
+    ...paymentRoutes(deps),
+    ...emailRoutes(deps),
     ...promotionRoutes(deps),
     ...storeContentRoutes(deps),
     ...webChatRoutes(deps),

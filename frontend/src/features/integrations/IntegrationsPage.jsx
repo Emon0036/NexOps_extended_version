@@ -210,7 +210,8 @@ export default function IntegrationsPage() {
       <ExternalStores key={business.id} businessId={business.id} />
       <PreviewNotice className="mb-6">
         Messenger connects through Facebook login. Shopify is not connected. Payment and delivery
-        connections are not active: orders are cash on delivery, and staff record payments.
+        connections are not active: shoppers pay by cash on delivery or straight to your mobile
+        wallet, and your team checks and records each payment.
       </PreviewNotice>
       <div className="space-y-8">
         {GROUPS.map((group) => (

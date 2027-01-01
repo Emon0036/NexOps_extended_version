@@ -5,8 +5,10 @@ import { usePublicForm } from './usePublicForm.js';
 
 export function ContactForm() {
   const { store, slug } = useStore();
-  const form = usePublicForm({ name: '', email: '', message: '', website: '' }, (values) =>
-    sendContactMessage(slug, values),
+  const form = usePublicForm(
+    { name: '', email: '', phone: '', subject: '', orderNumber: '', message: '', website: '' },
+    (values) => sendContactMessage(slug, values),
+    ({ subject }) => (subject.trim() ? {} : { subject: 'Enter a subject.' }),
   );
   return (
     <section aria-labelledby="message-heading" className="n-panel mt-7">
@@ -37,6 +39,31 @@ export function ContactForm() {
               onChange={form.set('email')}
               error={form.errors.email}
               required
+            />
+            <TextField
+              label="Phone (optional)"
+              type="tel"
+              autoComplete="tel"
+              maxLength={24}
+              value={form.values.phone}
+              onChange={form.set('phone')}
+              error={form.errors.phone}
+            />
+            <TextField
+              label="Subject"
+              maxLength={120}
+              value={form.values.subject}
+              onChange={form.set('subject')}
+              error={form.errors.subject}
+              required
+            />
+            <TextField
+              label="Order number (optional)"
+              maxLength={40}
+              autoComplete="off"
+              value={form.values.orderNumber}
+              onChange={form.set('orderNumber')}
+              error={form.errors.orderNumber}
             />
             <TextField
               label="Message"

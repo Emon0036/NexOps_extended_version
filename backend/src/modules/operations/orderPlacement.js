@@ -183,6 +183,7 @@ export async function createInTransaction(conn, req) {
     customerAccountId: req.customerAccountId ?? null,
     referral: context.referral ?? null,
     deliveryKind: context.deliveryKind ?? null,
+    demo: context.demo ?? false,
   });
   for (const [index, line] of lines.entries()) {
     const orderItemId = await repo.insertOrderItem(conn, {
@@ -201,7 +202,7 @@ export async function createInTransaction(conn, req) {
       orderItemId,
     });
   }
-  await req.afterInsert?.(conn, { orderId: id, priced });
+  await req.afterInsert?.(conn, { orderId: id, priced, context, total: decimal(total), currency });
   await insertAuditLog(conn, {
     action: 'order.created',
     resourceType: 'order',
@@ -260,7 +261,8 @@ export async function replayExisting(db, req) {
  *   discount?: bigint, deliveryFee?: bigint,  // stated amounts, or `price` instead
  *   price?: (input: { lines: object[], subtotal: bigint, context: object }) =>
  *     { discount: bigint, deliveryFee: bigint, lineDiscounts: bigint[] },
- *   afterInsert?: (conn: any, placed: { orderId: string, priced: object }) => Promise<void>,
+ *   afterInsert?: (conn: any, placed: { orderId: string, priced: object, context: object,
+ *     total: string, currency: string }) => Promise<void>,
  *   customerAccountId?: string | null,
  *   expectedTotal?: bigint,
  *   paymentMethod?: string,

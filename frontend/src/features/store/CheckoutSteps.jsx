@@ -6,6 +6,7 @@ import { Field } from './account/AccountFields.jsx';
 import { STEPS } from './checkoutModel.js';
 import { OrderLines } from './CheckoutSummary.jsx';
 import { useStore } from './StoreContext.js';
+import { MethodCards, WalletDetails } from './WalletPayment.jsx';
 
 export function StepList({ step, onStep }) {
   return (
@@ -269,8 +270,57 @@ export function DeliveryStep({ moved, options, optionId, currency, onOption, onB
   );
 }
 
-export function PaymentStep({ moved, pickup, disabled, onBack, onContinue }) {
+export function PaymentStep({
+  moved,
+  pickup,
+  disabled,
+  methods,
+  method,
+  onMethod,
+  amount,
+  currency,
+  wallet,
+  errors,
+  onWallet,
+  email,
+  onBack,
+  onContinue,
+}) {
   const { store } = useStore();
+  const byWallet = Boolean(method) && method.code !== 'COD';
+  if (methods.length > 1 || byWallet)
+    return (
+      <Panel title="Payment method" moved={moved}>
+        <MethodCards methods={methods} value={method.code} onChange={onMethod} pickup={pickup} />
+        {byWallet &&
+          (amount === null ? (
+            <p role="status" className="s-muted text-sm">
+              Payment details appear when your order can be placed. Check the summary.
+            </p>
+          ) : (
+            <WalletDetails
+              key={method.code}
+              method={method}
+              amount={amount}
+              currency={currency}
+              value={wallet}
+              errors={errors}
+              onChange={onWallet}
+              email={email}
+            />
+          ))}
+        <Actions onBack={onBack}>
+          <button
+            type="button"
+            className="s-btn flex-1"
+            onClick={onContinue}
+            disabled={disabled || (byWallet && amount === null)}
+          >
+            Review order
+          </button>
+        </Actions>
+      </Panel>
+    );
   return (
     <Panel title="Payment method" moved={moved}>
       <div className="n-pay !cursor-default !items-start text-sm" data-on="">
@@ -300,6 +350,9 @@ export function ReviewStep({
   form,
   quote,
   option,
+  method,
+  wallet,
+  amountChanged,
   submitting,
   disabled,
   notice,
@@ -332,7 +385,21 @@ export function ReviewStep({
       edit: 'Edit delivery method',
       value: option ? [option.label, option.eta].filter(Boolean).join(', ') : 'Not chosen',
     },
-    { label: 'Payment', value: 'Cash on delivery' },
+    wallet
+      ? {
+          label: 'Payment',
+          step: 3,
+          edit: 'Edit payment',
+          value: (
+            <>
+              {method.name}
+              {method.demo && ' (Demo Payment)'}
+              <br />
+              Transaction {wallet.transactionId.trim().toUpperCase()} from {wallet.senderNumber}
+            </>
+          ),
+        }
+      : { label: 'Payment', value: 'Cash on delivery' },
     ...(form.note
       ? [{ label: 'Note', step: 1, edit: 'Edit note for the store', value: form.note }]
       : []),
@@ -360,6 +427,18 @@ export function ReviewStep({
           </div>
         ))}
       </dl>
+      {wallet && amountChanged && quote && (
+        <p role="alert" className="n-info text-sm">
+          The total is now {formatMoney(quote.total, quote.currency)}, not{' '}
+          {formatMoney(wallet.amount, quote.currency)} as when you entered your payment. Place the
+          order only if you {method.demo ? 'accept the new total' : 'paid the new total'}.
+        </p>
+      )}
+      {wallet && (
+        <p className="s-muted text-sm">
+          The store checks your payment by hand before it confirms the order.
+        </p>
+      )}
       {notice && (
         <p role="alert" className="text-sm text-(--s-danger)">
           {notice}
@@ -370,7 +449,7 @@ export function ReviewStep({
           <Lock size={17} aria-hidden="true" />
           {submitting
             ? 'Placing order…'
-            : `Place order${quote ? ` · ${formatMoney(quote.total, quote.currency)}` : ''}`}
+            : `${wallet ? 'Confirm order' : 'Place order'}${quote ? ` · ${formatMoney(quote.total, quote.currency)}` : ''}`}
         </button>
       </Actions>
       {policyLinks.length > 0 && (

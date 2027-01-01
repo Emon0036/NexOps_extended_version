@@ -4,6 +4,8 @@ import { lazy } from 'react';
 export const LoginPage = lazy(() => import('../features/auth/LoginPage.jsx'));
 export const RegisterPage = lazy(() => import('../features/auth/RegisterPage.jsx'));
 export const ForgotPasswordPage = lazy(() => import('../features/auth/ForgotPasswordPage.jsx'));
+export const ResetPasswordPage = lazy(() => import('../features/auth/ResetPasswordPage.jsx'));
+export const ConfirmEmailPage = lazy(() => import('../features/auth/ConfirmEmailPage.jsx'));
 export const OnboardingPage = lazy(() => import('../features/onboarding/OnboardingPage.jsx'));
 export const BusinessesPage = lazy(() => import('../features/businesses/BusinessesPage.jsx'));
 export const MetaOAuthCallbackPage = lazy(

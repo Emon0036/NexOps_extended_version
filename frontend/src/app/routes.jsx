@@ -5,11 +5,13 @@ import { GuestOnly, RequireAuth } from './AuthGuards.jsx';
 import {
   BusinessLayout,
   BusinessesPage,
+  ConfirmEmailPage,
   ForgotPasswordPage,
   LoginPage,
   MetaOAuthCallbackPage,
   OnboardingPage,
   RegisterPage,
+  ResetPasswordPage,
   sectionPages,
   storePages,
 } from './pages.js';
@@ -35,7 +37,13 @@ export const routes = [
       },
       {
         element: <AuthLayout />,
-        children: [{ path: 'forgot-password', element: <ForgotPasswordPage /> }],
+        // Opened from emails, so they work signed in or signed out.
+        children: [
+          { path: 'forgot-password', element: <ForgotPasswordPage /> },
+          { path: 'reset-password', element: <ResetPasswordPage /> },
+          { path: 'verify-email', element: <ConfirmEmailPage key="account" kind="account" /> },
+          { path: 'confirm-address', element: <ConfirmEmailPage key="alerts" kind="alerts" /> },
+        ],
       },
       {
         // Signed-in area (UX guard only; the API enforces access on every request).

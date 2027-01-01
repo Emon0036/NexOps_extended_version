@@ -10,7 +10,13 @@ import { Button } from '../../shared/ui/Button.jsx';
 import { Card, PageHeader } from '../../shared/ui/Card.jsx';
 import { SearchInput, Select } from '../../shared/ui/form.jsx';
 import { EmptyState, ErrorState, Skeleton } from '../../shared/ui/states.jsx';
-import { OrderStatusBadge, PaymentBadge, SourceLabel } from '../../shared/ui/statusBadges.jsx';
+import { Badge } from '../../shared/ui/Badge.jsx';
+import {
+  OrderStatusBadge,
+  PaymentBadge,
+  SourceLabel,
+  VerificationBadge,
+} from '../../shared/ui/statusBadges.jsx';
 import { Tabs } from '../../shared/ui/Tabs.jsx';
 import { td, th, tr } from '../../shared/ui/table.js';
 import { getOrderFilters, listFulfillment, listOrders } from '../operations/operationsApi.js';
@@ -39,6 +45,14 @@ const PAYMENTS = [
   ['pending', 'Awaiting payment'],
   ['paid', 'Paid'],
   ['void', 'Void'],
+  ['refunded', 'Refunded'],
+];
+
+/** Wallet payments by the owner's check. */
+const VERIFICATION = [
+  ['awaiting', 'Awaiting verification'],
+  ['verified', 'Verified'],
+  ['rejected', 'Rejected'],
   ['refunded', 'Refunded'],
 ];
 
@@ -82,6 +96,7 @@ export default function OrdersPage() {
     fulfillment,
     deliveryKind,
     request,
+    verification,
   } = Object.fromEntries(params);
   const [searchText, setSearchText] = useState(search ?? '');
   const setFilter = (name, value) => {
@@ -104,7 +119,8 @@ export default function OrdersPage() {
     category ||
     fulfillment ||
     deliveryKind ||
-    request,
+    request ||
+    verification,
   );
   const page = Number(params.get('page') || 1);
   const [openId, setOpenId] = useState(null);
@@ -133,13 +149,20 @@ export default function OrdersPage() {
       fulfillment,
       deliveryKind,
       request,
+      verification,
       page: page === 1 ? undefined : page,
     }),
   );
   const filters = useResource(`order-filters:${business.id}`, (s) =>
     getOrderFilters(business.id, s),
   );
-  const { pages = [], categories = [], stores = [], openRequests = 0 } = filters.data ?? {};
+  const {
+    pages = [],
+    categories = [],
+    stores = [],
+    openRequests = 0,
+    awaitingVerification = 0,
+  } = filters.data ?? {};
   const pageName = pages.find((p) => p.id === referral)?.name;
   const canWrite = ['owner', 'manager'].includes(role);
   const { reload: reloadOrders } = resource;
@@ -185,6 +208,8 @@ export default function OrdersPage() {
             {deliveryKind &&
               `, ${DELIVERY.find(([value]) => value === deliveryKind)?.[1].toLowerCase()}`}
             {request && ' with a request to answer'}
+            {verification &&
+              `, wallet payment ${VERIFICATION.find(([value]) => value === verification)?.[1].toLowerCase()}`}
             {promotionId && ' that used one offer'}
             {productId && ' with one product'}
             {returnReason &&
@@ -204,6 +229,18 @@ export default function OrdersPage() {
           <Link className="text-primary" to="?">
             Clear filters
           </Link>
+        </div>
+      )}
+      {awaitingVerification > 0 && verification !== 'awaiting' && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-ui bg-warning-subtle px-4 py-3 text-[13px]">
+          <p>
+            {awaitingVerification === 1
+              ? '1 wallet payment is waiting for verification.'
+              : `${awaitingVerification} wallet payments are waiting for verification.`}
+          </p>
+          <Button size="sm" onClick={() => setParams({ verification: 'awaiting' })}>
+            Show {awaitingVerification === 1 ? 'the payment' : 'these payments'}
+          </Button>
         </div>
       )}
       {openRequests > 0 && request !== 'open' && (
@@ -236,7 +273,7 @@ export default function OrdersPage() {
         <>
           <form
             role="search"
-            className="mb-4 grid gap-2 sm:grid-cols-[minmax(0,1fr)_11rem_11rem]"
+            className="mb-4 grid gap-2 sm:grid-cols-3 xl:grid-cols-[minmax(0,1fr)_11rem_11rem_13rem]"
             onSubmit={(e) => {
               e.preventDefault();
               setFilter('search', searchText.trim());
@@ -248,6 +285,7 @@ export default function OrdersPage() {
                 setSearchText(value);
                 if (!value) setFilter('search', '');
               }}
+              className="sm:col-span-3 xl:col-span-1"
               label="Search orders"
               placeholder="Order number or customer name"
             />
@@ -270,6 +308,18 @@ export default function OrdersPage() {
             >
               <option value="">Any payment</option>
               {PAYMENTS.map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </Select>
+            <Select
+              aria-label="Wallet payment check"
+              value={verification ?? ''}
+              onChange={(e) => setFilter('verification', e.target.value)}
+            >
+              <option value="">All payments</option>
+              {VERIFICATION.map(([value, label]) => (
                 <option key={value} value={value}>
                   {label}
                 </option>
@@ -393,7 +443,18 @@ export default function OrdersPage() {
                           {formatDate(o.createdAt, true)}
                         </td>
                         <td className={td}>
-                          <PaymentBadge payment={o.paymentStatus} />
+                          {/* One badge: the check says more than "Awaiting payment". */}
+                          {['under_review', 'rejected'].includes(o.verification) &&
+                          o.paymentStatus === 'pending' ? (
+                            <VerificationBadge status={o.verification} />
+                          ) : (
+                            <PaymentBadge payment={o.paymentStatus} />
+                          )}
+                          {o.demo && (
+                            <span className="mt-1 block">
+                              <Badge tone="info">Demo</Badge>
+                            </span>
+                          )}
                         </td>
                         <td className={td}>
                           <OrderStatusBadge status={o.status} />
@@ -448,6 +509,7 @@ export default function OrdersPage() {
           businessId={business.id}
           orderId={openId}
           canWrite={canWrite}
+          canVerify={role === 'owner'}
           onClose={() => setOpenId(null)}
           onChanged={reload}
         />

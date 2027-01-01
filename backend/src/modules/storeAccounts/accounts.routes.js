@@ -2,8 +2,15 @@ import { rateLimit } from 'express-rate-limit';
 import { AppError } from '../../shared/errors.js';
 import { createMailer } from '../../shared/mail/mailer.js';
 import { emailSchema } from '../auth/auth.schemas.js';
+import { announceOrder } from '../operations/announceOrder.js';
 import { createRequest, withdrawRequest } from '../operations/orderRequests.service.js';
-import { getAccountOrder, listAccountOrders, reorder } from '../storefront/checkout.service.js';
+import { accountResubmitBody } from '../payments/payments.schemas.js';
+import {
+  getAccountOrder,
+  listAccountOrders,
+  reorder,
+  resubmitAccountPayment,
+} from '../storefront/checkout.service.js';
 import { findOpenOrFormerStore, findPublishedStore } from '../storefront/storefront.repository.js';
 import {
   accountParams,
@@ -76,7 +83,7 @@ const accountStoreFor = (db, slug) => storeFor(db, slug, findOpenOrFormerStore);
  * @param {{ db: import('mysql2/promise').Pool, config: import('../../config/env.js').AppConfig, mailer?: import('../../shared/mail/mailer.js').Mailer, logger?: import('pino').Logger }} deps
  * @returns {import('../../routing/registerRoutes.js').RouteDefinition[]}
  */
-export function storeAccountRoutes({ db, config, mailer, logger }) {
+export function storeAccountRoutes({ db, config, mailer, logger, realtime }) {
   const deps = { db, config, logger, mailer: mailer ?? createMailer(config.mail, logger) };
   const base = '/storefronts/:slug/account';
   const ctx = (req) => ({ requestId: req.id, presentedToken: presentedCustomerToken(req, config) });
@@ -105,6 +112,11 @@ export function storeAccountRoutes({ db, config, mailer, logger }) {
     windowMs: FIFTEEN_MINUTES,
     limit: 10,
     keyGenerator: (req) => `customer-request:${req.params.slug}:${req.customer.accountId}`,
+  });
+  const paymentLimit = limiter({
+    windowMs: FIFTEEN_MINUTES,
+    limit: 10,
+    keyGenerator: (req) => `customer-payment:${req.params.slug}:${req.customer.accountId}`,
   });
   const resendLimit = limiter({
     windowMs: HOUR,
@@ -232,6 +244,26 @@ export function storeAccountRoutes({ db, config, mailer, logger }) {
       schemas: { params: orderParams },
       async handler(req, res) {
         res.json(await getAccountOrder(db, req.store, req.customer, req.valid.params.orderNumber));
+      },
+    },
+    {
+      // New payment details after the store rejected the earlier ones.
+      method: 'post',
+      path: `${base}/orders/:orderNumber/payment`,
+      access: 'customer',
+      limits: [paymentLimit],
+      schemas: { params: orderParams, body: accountResubmitBody },
+      async handler(req, res) {
+        const { result, order } = await resubmitAccountPayment(
+          db,
+          req.store,
+          req.customer,
+          req.valid.params.orderNumber,
+          req.valid.body.payment,
+          ctx(req),
+        );
+        if (result.created) announceOrder(realtime, result);
+        res.json({ order });
       },
     },
     {

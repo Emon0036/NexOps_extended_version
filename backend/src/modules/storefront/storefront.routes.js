@@ -18,6 +18,8 @@ import {
 } from '../storeAccounts/customerSession.js';
 import * as checkout from './checkout.service.js';
 import { placeOrderBody, quoteBody, trackBody } from './checkout.schemas.js';
+import { announceOrder } from '../operations/announceOrder.js';
+import { resubmitBody } from '../payments/payments.schemas.js';
 import * as service from './storefront.service.js';
 import {
   bulkBody,
@@ -41,17 +43,6 @@ import {
 import * as shared from './shared.service.js';
 import { baseBody, draftBody, previewBody, publishBody, revisionParams } from './theme.schema.js';
 import * as theme from './theme.service.js';
-
-/**
- * Tells signed-in staff to refresh, after the order is committed. Identifiers only, in the
- * existing per-business rooms; a supplying business is not told which order it was.
- */
-function announceOrder(realtime, { businessId, orderId, suppliers }) {
-  const send = (id, extra) =>
-    realtime?.io?.to(`inbox:${id}`).emit('orders:updated', { businessId: id, ...extra });
-  send(businessId, { orderId });
-  for (const id of suppliers) send(id, {});
-}
 
 const actor = (req) => ({ userId: req.auth.userId, requestId: req.id });
 
@@ -87,6 +78,8 @@ export function storefrontRoutes({ db, config, realtime }) {
     });
   const quoteLimit = limit(60_000, 60);
   const orderLimit = limit(600_000, config.commerce.checkoutOrdersPer10Min);
+  // Guessing transaction IDs would only tell someone that an ID was used, and only slowly.
+  const paymentLimit = limit(600_000, 10);
   const trackLimit = limit(60_000, 30);
   const noStore = (res) => res.set('Cache-Control', 'no-store');
 
@@ -253,7 +246,27 @@ export function storefrontRoutes({ db, config, realtime }) {
       schemas: { params: publicStoreParams, body: trackBody },
       async handler(req, res) {
         noStore(res);
-        res.json(await checkout.trackOrder(db, req.valid.params.slug, req.valid.body.token));
+        const tracked = await checkout.trackOrder(db, req.valid.params.slug, req.valid.body.token);
+        // So the page never promises an email this server cannot send.
+        res.json({ ...tracked, emailUpdates: config.mail.transport !== 'disabled' });
+      },
+    },
+    {
+      method: 'post',
+      path: '/storefronts/:slug/orders/payment',
+      access: 'public',
+      limits: [paymentLimit],
+      schemas: { params: publicStoreParams, body: resubmitBody },
+      async handler(req, res) {
+        noStore(res);
+        const { result, order } = await checkout.resubmitTrackedPayment(
+          db,
+          req.valid.params.slug,
+          req.valid.body,
+          { requestId: req.id },
+        );
+        if (result.created) announceOrder(realtime, result);
+        res.json({ order });
       },
     },
   ];

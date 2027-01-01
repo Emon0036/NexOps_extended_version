@@ -1,149 +1,145 @@
+import { createHash } from 'node:crypto';
 import { withTransaction } from '../../db/pool.js';
+import { buildEmail } from '../email/emailBuilder.js';
 import * as repo from './notifications.repository.js';
 
 /**
- * Sends queued order emails (Commerce 2.2 E07). Delivery is at least once: a sender that crashes
- * after sending but before recording it sends the same message again, with the same message id, so
- * a mail provider or the local outbox can drop the copy.
- *
- * Emails go only to the confirmed address of the account that placed the order. An address typed
- * at guest checkout is never proven to belong to the buyer, so guests use their tracking link.
+ * Sends queued emails. Delivery is at least once: a sender that crashes after sending but before
+ * recording it sends the same message again, with the same message id, so a mail provider or the
+ * local outbox can drop the copy. Nothing in an order, payment or sign-up waits for this.
  */
 
 const RETRY_SECONDS = [60, 300, 1800, 7200];
 const INTERVAL_MS = 5000;
+const DIGEST_MS = 60 * 60_000;
 const BATCH = 20;
+/** The alert about failed emails waits: sent at once, it would meet the same fault. */
+const FAILURE_ALERT_SECONDS = 900;
 
-const STATUS_TEXT = {
-  confirmed: ['is confirmed', 'The store confirmed your order and is getting it ready.'],
-  shipped: ['is on its way', 'Your order left the store.'],
-  delivered: ['was delivered', 'The store marked your order as delivered.'],
-  cancelled: ['was cancelled', 'Your order was cancelled.'],
-  returned: ['was returned', 'The store received everything you sent back.'],
-};
-const PICKUP_TEXT = {
-  shipped: ['is ready to collect', 'Your order is ready at the store.'],
-  delivered: ['was collected', 'The store marked your order as collected.'],
-};
-/** The statuses worth an email; packing is visible on the order page only. */
-export const NOTIFIED_STATUSES = new Set(Object.keys(STATUS_TEXT));
-
-const REQUEST_TEXT = {
-  approved: [
-    'return request was approved',
-    'The store agreed to take the items back. Follow its instructions for sending them. Nothing is refunded until the store records it.',
-  ],
-  declined: ['request was declined', 'The store could not agree to your request.'],
-  received: ['return was received', 'The store received the items you sent back.'],
-};
-
-/** Subject and first line for an event key, or null when the key is not one we write. */
-function wording(eventKey, order) {
-  const [kind, value, outcome] = eventKey.split(':');
-  if (kind === 'placed')
-    return ['was placed', `We received your order. Total: ${order.total} ${order.currency}.`];
-  if (kind === 'status')
-    return (order.delivery_kind === 'pickup' && PICKUP_TEXT[value]) || STATUS_TEXT[value] || null;
-  if (kind === 'refund')
-    return [
-      'has a refund recorded',
-      `The store recorded that it gave back ${value} ${order.currency}. If you did not receive it, contact the store.`,
-    ];
-  if (kind === 'request') return REQUEST_TEXT[outcome] ?? null;
-  return null;
-}
-
-export function composeEmail(eventKey, order, { origin, decisionNote = null }) {
-  const text = wording(eventKey, order);
-  if (!text) return null;
-  const [subject, lead] = text;
-  const lines = [lead];
-  if (decisionNote) lines.push('', `Message from the store: ${decisionNote}`);
-  if (eventKey === 'status:shipped' && (order.courier_name || order.tracking_code))
-    lines.push(
-      '',
-      ...[
-        order.courier_name && `Courier: ${order.courier_name}`,
-        order.tracking_code && `Tracking code: ${order.tracking_code}`,
-      ].filter(Boolean),
-    );
-  const account = `${origin}/store/${order.slug}/account`;
-  return {
-    to: order.email,
-    subject: `${order.store_name}: order ${order.order_number} ${subject}`.replace(/[\r\n]+/g, ' '),
-    text: [
-      ...lines,
-      '',
-      `See your order: ${account}/orders/${order.order_number}`,
-      `Choose which emails you get: ${account}/profile`,
-    ].join('\n'),
-  };
-}
-
-function skipReason(row, order, mailer) {
-  if (!mailer.enabled) return 'MAIL_OFF';
-  if (!order) return 'NO_ACCOUNT';
-  if (row.stale) return 'STALE';
-  if (order.status !== 'active') return 'ACCOUNT_CLOSED';
-  if (!order.email_verified_at) return 'EMAIL_NOT_CONFIRMED';
-  const wanted = row.event_key.startsWith('request:')
-    ? order.notify_request_updates
-    : order.notify_order_updates;
-  return wanted ? null : 'TURNED_OFF';
+/** Handles one claimed row. Returns true when the provider asked everyone to slow down. */
+async function deliver(deps, row) {
+  const { db, mailer, logger } = deps;
+  if (row.attempts > repo.MAX_ATTEMPTS) {
+    await repo.finish(db, row.id, 'failed', 'TOO_MANY_ATTEMPTS');
+    return false;
+  }
+  const built = mailer.enabled ? await buildEmail(deps, row) : { skip: 'MAIL_OFF' };
+  if (built.skip) {
+    await repo.finish(db, row.id, 'skipped', built.skip);
+    return false;
+  }
+  try {
+    const sent = await mailer.send({
+      ...built.message,
+      id: `order-${row.id}`,
+      date: row.created_at,
+      tag: row.event_key.split(':')[0],
+    });
+    await repo.finish(db, row.id, 'sent', null, sent?.messageId ?? null);
+    return false;
+  } catch (error) {
+    const code = String(error?.code ?? 'MAIL_FAILED').slice(0, 40);
+    const delay = error?.retryable === false ? null : RETRY_SECONDS[row.attempts - 1];
+    // The address and text stay out of the log.
+    logger?.warn({ notificationId: String(row.id), code }, 'email not sent');
+    if (delay) {
+      await repo.retryLater(db, row.id, Math.max(delay, error?.retryAfter ?? 0), code);
+      return code === 'MAIL_RATE_LIMITED' || code === 'MAIL_NO_CREDITS';
+    }
+    await repo.finish(db, row.id, 'failed', code);
+    const [kind] = row.event_key.split(':');
+    if (row.business_id && !['owner', 'account', 'test', 'notify'].includes(kind))
+      await repo.enqueueEmail(db, {
+        businessId: row.business_id,
+        eventKey: 'owner:failures',
+        dedupeKey: `failures:${row.business_id}:${new Date().toISOString().slice(0, 10)}`,
+        delaySeconds: FAILURE_ALERT_SECONDS,
+      });
+    return false;
+  }
 }
 
 /** Sends at most `limit` due emails. Returns how many rows it handled. */
 export async function sendDueNotifications({ db, config, mailer, logger, limit = BATCH }) {
+  const deps = { db, config, mailer, logger };
   let handled = 0;
   while (handled < limit) {
     const row = await withTransaction(db, (conn) => repo.claimDue(conn));
     if (!row) break;
     handled += 1;
-    if (row.attempts > repo.MAX_ATTEMPTS) {
-      await repo.finish(db, row.id, 'failed', 'TOO_MANY_ATTEMPTS');
-      continue;
-    }
-    const order = await repo.loadRecipient(db, row);
-    const skip = skipReason(row, order, mailer);
-    if (skip) {
-      await repo.finish(db, row.id, 'skipped', skip);
-      continue;
-    }
-    const [kind, requestId] = row.event_key.split(':');
-    const message = composeEmail(row.event_key, order, {
-      origin: config.appOrigin,
-      decisionNote:
-        kind === 'request' ? await repo.findDecisionNote(db, requestId, row.order_id) : null,
-    });
-    if (!message) {
-      await repo.finish(db, row.id, 'skipped', 'UNKNOWN_EVENT');
-      continue;
-    }
-    try {
-      await mailer.send({ ...message, id: `order-${row.id}`, date: row.created_at });
-    } catch (error) {
-      const code = String(error?.code ?? 'MAIL_FAILED').slice(0, 40);
-      const delay = RETRY_SECONDS[row.attempts - 1];
-      // The address and text stay out of the log.
-      logger?.warn({ notificationId: String(row.id), code }, 'order email not sent');
-      if (delay) await repo.retryLater(db, row.id, delay, code);
-      else await repo.finish(db, row.id, 'failed', code);
-      continue;
-    }
-    await repo.finish(db, row.id, 'sent');
+    if (await deliver(deps, row)) break;
   }
   return handled;
 }
 
+/**
+ * Tries one queued email right after its event, so a reset link does not wait for the worker.
+ * It never throws: if this try fails, the worker repeats it.
+ */
+export async function dispatch(deps, id) {
+  if (!id) return;
+  try {
+    const row = await withTransaction(deps.db, (conn) => repo.claimDue(conn, id));
+    if (row) await deliver(deps, row);
+  } catch (error) {
+    deps.logger?.warn({ notificationId: id, code: error?.code ?? 'MAIL_FAILED' }, 'email deferred');
+  }
+}
+
+/**
+ * Queues at most one stock email a day for each business, and only when the list of products that
+ * need stock is different from the last one it was told about.
+ */
+export async function queueStockDigests(db, today = new Date().toISOString().slice(0, 10)) {
+  const [rows] = await db.query(
+    `SELECT p.business_id, p.id, p.stock_qty <= 0 AS out_of_stock, e.stock_digest_hash
+       FROM products p
+       JOIN businesses b ON b.id = p.business_id AND b.status = 'active'
+       LEFT JOIN store_email_settings e ON e.business_id = p.business_id
+      WHERE p.status = 'active' AND p.stock_qty <= p.low_stock_at
+      ORDER BY p.business_id, p.id`,
+  );
+  const lists = new Map();
+  for (const row of rows) {
+    const id = String(row.business_id);
+    const entry = lists.get(id) ?? { last: row.stock_digest_hash, parts: [] };
+    entry.parts.push(`${row.id}${Number(row.out_of_stock) ? 'x' : ''}`);
+    lists.set(id, entry);
+  }
+  let queued = 0;
+  for (const [businessId, { last, parts }] of lists) {
+    const hash = createHash('sha256').update(parts.join()).digest();
+    if (last && hash.equals(last)) continue;
+    const id = await repo.enqueueEmail(db, {
+      businessId,
+      eventKey: 'owner:stock',
+      dedupeKey: `stock:${businessId}:${today}`,
+    });
+    if (!id) continue;
+    await db.execute(
+      `INSERT INTO store_email_settings (business_id, stock_digest_hash) VALUES (?, ?)
+       ON DUPLICATE KEY UPDATE stock_digest_hash = VALUES(stock_digest_hash)`,
+      [businessId, hash],
+    );
+    queued += 1;
+  }
+  return queued;
+}
+
 export function startOrderNotifications({ db, config, mailer, logger, intervalMs = INTERVAL_MS }) {
   let busy = false;
+  let digestAt = Date.now() + 60_000;
   const timer = setInterval(async () => {
     if (busy) return;
     busy = true;
     try {
+      if (mailer.enabled && Date.now() >= digestAt) {
+        digestAt = Date.now() + DIGEST_MS;
+        await queueStockDigests(db);
+      }
       await sendDueNotifications({ db, config, mailer, logger });
     } catch (error) {
-      logger.warn({ code: error?.code ?? 'NOTIFICATIONS_FAILED' }, 'order emails deferred');
+      logger.warn({ code: error?.code ?? 'NOTIFICATIONS_FAILED' }, 'emails deferred');
     } finally {
       busy = false;
     }

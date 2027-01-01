@@ -44,6 +44,13 @@ export const listAccountOrders = (slug, { page, pageSize }, signal) =>
 export const getAccountOrder = (slug, orderNumber, signal) =>
   apiRequest(`${base(slug)}/orders/${encodeURIComponent(orderNumber)}`, { signal });
 
+/** New wallet payment details after the store rejected the earlier ones. */
+export const sendAccountPayment = (slug, orderNumber, payment) =>
+  apiRequest(`${base(slug)}/orders/${encodeURIComponent(orderNumber)}/payment`, {
+    method: 'POST',
+    body: { payment },
+  });
+
 /** Asks the store to cancel the order or take items back. Returns the order as it is now. */
 export const requestOrderChange = (slug, orderNumber, body) =>
   apiRequest(`${base(slug)}/orders/${encodeURIComponent(orderNumber)}/requests`, {

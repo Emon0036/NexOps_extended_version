@@ -1,10 +1,13 @@
-import { withTransaction } from '../../db/pool.js';
+import { retryDeadlock, withTransaction } from '../../db/pool.js';
 import { AppError } from '../../shared/errors.js';
 import { hashPassword, verifyPassword } from '../../shared/security/passwords.js';
 import { hashToken, randomToken } from '../../shared/security/tokens.js';
 import { insertAuditLog } from '../audit/audit.repository.js';
+import { enqueueEmail } from '../operations/notifications.repository.js';
+import { dispatch } from '../operations/notifications.service.js';
 import * as repo from './accounts.repository.js';
 import { MAX_ADDRESSES } from './accounts.schemas.js';
+export { TOKEN_TTL_MS } from './tokenTtl.js';
 
 /**
  * Customer accounts for one selling store (Commerce 2.2 E01C). The store is always the business
@@ -14,13 +17,6 @@ import { MAX_ADDRESSES } from './accounts.schemas.js';
  * @typedef {{ db: import('mysql2/promise').Pool, config: import('../../config/env.js').AppConfig, mailer: import('../../shared/mail/mailer.js').Mailer, logger?: import('pino').Logger }} Deps
  * @typedef {{ businessId: string, slug: string, name: string }} Store
  */
-
-const HOUR = 60 * 60_000;
-export const TOKEN_TTL_MS = Object.freeze({
-  verify_email: 48 * HOUR,
-  reset_password: HOUR,
-  change_email: 24 * HOUR,
-});
 
 const invalidCredentials = () =>
   new AppError(401, 'INVALID_CREDENTIALS', 'Email or password is incorrect.');
@@ -71,31 +67,17 @@ export function publicAddress(row) {
   };
 }
 
-/** The token sits in the URL fragment, which browsers never send, so no access log records it. */
-const accountLink = (config, store, page, token) =>
-  `${config.appOrigin}/store/${store.slug}/account/${page}#token=${encodeURIComponent(token)}`;
-
-/** Sends after commit. A delivery failure is logged without the message and never surfaces. */
-async function deliver({ mailer, logger }, message) {
-  try {
-    await mailer.send(message);
-  } catch (error) {
-    logger?.error({ err: { code: error?.code ?? 'MAIL_FAILED' } }, 'account email failed');
-  }
-}
-
-const verifyMessage = (config, store, to, token) => ({
-  to,
-  subject: `Confirm your email for ${store.name}`,
-  text: [
-    `Confirm the email address for your ${store.name} account:`,
-    '',
-    accountLink(config, store, 'verify', token),
-    '',
-    `The link works once and expires in ${TOKEN_TTL_MS.verify_email / HOUR} hours.`,
-    'If you did not create this account, ignore this email.',
-  ].join('\n'),
-});
+/**
+ * Queues an email about the account in the caller's transaction; `dispatch` sends it after the
+ * commit. Links and their tokens are made only when it is sent (modules/email/emailBuilder.js).
+ */
+const queueEmail = (conn, store, accountId, template, payload = null) =>
+  enqueueEmail(conn, {
+    businessId: store.businessId,
+    subjectId: accountId,
+    eventKey: `account:${template}`,
+    payload,
+  });
 
 async function createSession(conn, config, store, accountId) {
   const token = randomToken();
@@ -107,25 +89,6 @@ async function createSession(conn, config, store, accountId) {
     expiresAt,
   });
   return { sessionId, token, expiresAt };
-}
-
-async function createToken(conn, store, accountId, purpose, newEmail) {
-  const token = randomToken();
-  await repo.insertToken(conn, {
-    businessId: store.businessId,
-    accountId,
-    purpose,
-    tokenHash: hashToken(token),
-    newEmail,
-    expiresAt: new Date(Date.now() + TOKEN_TTL_MS[purpose]),
-  });
-  return token;
-}
-
-/** Issues a link and retires the earlier ones of its purpose. */
-async function issueToken(conn, store, accountId, purpose, newEmail) {
-  await repo.retireTokens(conn, store.businessId, accountId, [purpose]);
-  return createToken(conn, store, accountId, purpose, newEmail);
 }
 
 const audit = (conn, store, accountId, action, requestId, metadata) =>
@@ -165,19 +128,17 @@ export async function register(deps, store, input, { requestId, presentedToken }
         name: input.name,
       });
       const session = await createSession(conn, config, store, accountId);
-      // A new account has no earlier links. Retiring none would lock a gap in the index, and two
-      // shoppers registering at the same moment would deadlock on it.
-      const verifyToken = await createToken(conn, store, accountId, 'verify_email');
+      const emailId = await queueEmail(conn, store, accountId, 'verify');
       await repo.markLoggedIn(conn, store.businessId, accountId);
       await audit(conn, store, accountId, 'customer.registered', requestId);
       const account = await repo.findAccount(conn, store.businessId, accountId);
-      return { account, session, verifyToken };
+      return { account, session, emailId };
     });
   } catch (error) {
     if (isDuplicate(error)) throw emailTaken();
     throw error;
   }
-  await deliver(deps, verifyMessage(config, store, result.account.email, result.verifyToken));
+  await dispatch(deps, result.emailId);
   return { account: publicAccount(result.account), session: result.session };
 }
 
@@ -213,7 +174,7 @@ export async function logout({ db }, store, presentedToken) {
  * @param {Deps} deps @param {Store} store
  */
 export async function forgotPassword(deps, store, { email }, { requestId }) {
-  const { db, config, mailer } = deps;
+  const { db, mailer } = deps;
   // Said before looking the address up, so it reveals nothing about who has an account.
   if (!mailer.enabled)
     throw new AppError(
@@ -223,24 +184,12 @@ export async function forgotPassword(deps, store, { email }, { requestId }) {
     );
   const row = await repo.findAccountByEmail(db, store.businessId, email);
   if (!row || row.status !== 'active') return;
-  const token = await withTransaction(db, async (conn) => {
-    const issued = await issueToken(conn, store, String(row.id), 'reset_password');
+  const emailId = await withTransaction(db, async (conn) => {
     await audit(conn, store, String(row.id), 'customer.password_reset_requested', requestId);
-    return issued;
+    return queueEmail(conn, store, String(row.id), 'reset');
   });
   // Not awaited: the response time must not reveal whether a message was sent.
-  void deliver(deps, {
-    to: row.email,
-    subject: `Reset your ${store.name} password`,
-    text: [
-      `Someone asked to reset the password for your ${store.name} account.`,
-      '',
-      accountLink(config, store, 'reset', token),
-      '',
-      `The link works once and expires in ${TOKEN_TTL_MS.reset_password / 60_000} minutes.`,
-      'If this was not you, ignore this email; your password stays the same.',
-    ].join('\n'),
-  });
+  void dispatch(deps, emailId);
 }
 
 /**
@@ -251,7 +200,7 @@ export async function forgotPassword(deps, store, { email }, { requestId }) {
 export async function resetPassword(deps, store, { token, password }, { requestId }) {
   const { db, config } = deps;
   const passwordHash = await hashPassword(password, config.auth.bcryptCost);
-  const account = await withTransaction(db, async (conn) => {
+  const emailId = await withTransaction(db, async (conn) => {
     const found = await repo.lockUsableToken(conn, store.businessId, hashToken(token), [
       'reset_password',
     ]);
@@ -271,16 +220,9 @@ export async function resetPassword(deps, store, { token, password }, { requestI
     await audit(conn, store, accountId, 'customer.password_reset', requestId, {
       sessionsRevoked: revoked,
     });
-    return row;
+    return queueEmail(conn, store, accountId, 'password_changed');
   });
-  await deliver(deps, {
-    to: account.email,
-    subject: `Your ${store.name} password was changed`,
-    text: [
-      `The password for your ${store.name} account was just reset, and every signed-in device was signed out.`,
-      'If this was not you, reset your password again and contact the store.',
-    ].join('\n'),
-  });
+  await dispatch(deps, emailId);
 }
 
 /**
@@ -290,7 +232,6 @@ export async function resetPassword(deps, store, { token, password }, { requestI
  */
 export async function verifyEmail(deps, store, { token }, { requestId }) {
   const { db } = deps;
-  let previous = null;
   let result;
   try {
     result = await withTransaction(db, async (conn) => {
@@ -310,7 +251,6 @@ export async function verifyEmail(deps, store, { token }, { requestId }) {
         }
         return { kind: 'verified', accountId };
       }
-      previous = row.email;
       await repo.updateAccount(conn, store.businessId, accountId, {
         email: found.new_email,
         email_verified_at: new Date(),
@@ -322,33 +262,24 @@ export async function verifyEmail(deps, store, { token }, { requestId }) {
         'change_email',
       ]);
       await audit(conn, store, accountId, 'customer.email_changed', requestId);
-      return { kind: 'changed', accountId, email: found.new_email };
+      const emailId = await queueEmail(conn, store, accountId, 'email_changed', {
+        to: row.email,
+        newEmail: found.new_email,
+      });
+      return { kind: 'changed', accountId, emailId };
     });
   } catch (error) {
     if (isDuplicate(error)) throw emailTaken();
     throw error;
   }
-  if (result.kind === 'changed' && previous) {
-    await deliver(deps, {
-      to: previous,
-      subject: `Your ${store.name} account email was changed`,
-      text: [
-        `The email for your ${store.name} account was changed to ${result.email}.`,
-        'If this was not you, contact the store.',
-      ].join('\n'),
-    });
-  }
+  await dispatch(deps, result.emailId);
   return { status: result.kind };
 }
 
 /** @param {Deps} deps @param {Store} store */
 export async function resendVerification(deps, store, customer) {
-  const { db, config } = deps;
   if (customer.account.email_verified_at) return { sent: false };
-  const token = await withTransaction(db, (conn) =>
-    issueToken(conn, store, customer.accountId, 'verify_email'),
-  );
-  await deliver(deps, verifyMessage(config, store, customer.account.email, token));
+  await dispatch(deps, await queueEmail(deps.db, store, customer.accountId, 'verify'));
   return { sent: true };
 }
 
@@ -387,7 +318,7 @@ export async function changePassword(deps, store, customer, input, { requestId }
     throw wrongPassword();
   }
   const passwordHash = await hashPassword(input.newPassword, config.auth.bcryptCost);
-  const session = await withTransaction(db, async (conn) => {
+  const { session, emailId } = await withTransaction(db, async (conn) => {
     await repo.setPassword(conn, store.businessId, customer.accountId, passwordHash);
     await repo.retireTokens(conn, store.businessId, customer.accountId, [
       'reset_password',
@@ -400,16 +331,12 @@ export async function changePassword(deps, store, customer, input, { requestId }
       'password_changed',
     );
     await audit(conn, store, customer.accountId, 'customer.password_changed', requestId);
-    return createSession(conn, config, store, customer.accountId);
+    return {
+      session: await createSession(conn, config, store, customer.accountId),
+      emailId: await queueEmail(conn, store, customer.accountId, 'password_changed'),
+    };
   });
-  await deliver(deps, {
-    to: row.email,
-    subject: `Your ${store.name} password was changed`,
-    text: [
-      `The password for your ${store.name} account was just changed. Other devices were signed out.`,
-      'If this was not you, reset your password and contact the store.',
-    ].join('\n'),
-  });
+  await dispatch(deps, emailId);
   return session;
 }
 
@@ -435,30 +362,20 @@ export async function requestEmailChange(deps, store, customer, input) {
   if (await repo.emailTaken(db, store.businessId, input.email, customer.accountId)) {
     throw emailTaken();
   }
-  const token = await withTransaction(db, (conn) =>
-    issueToken(conn, store, customer.accountId, 'change_email', input.email),
-  );
-  await deliver(deps, {
-    to: input.email,
-    subject: `Confirm your new email for ${store.name}`,
-    text: [
-      `Confirm this address as the new email for your ${store.name} account:`,
-      '',
-      accountLink(config, store, 'verify', token),
-      '',
-      `The link works once and expires in ${TOKEN_TTL_MS.change_email / HOUR} hours.`,
-      'If you did not ask for this, ignore this email.',
-    ].join('\n'),
+  const { newEmail, notice } = await withTransaction(db, async (conn) => {
+    // Links for an address asked for earlier stop working now, not when the next email goes out.
+    await repo.retireTokens(conn, store.businessId, customer.accountId, ['change_email']);
+    const payload = { newEmail: input.email };
+    return {
+      newEmail: await queueEmail(conn, store, customer.accountId, 'change_email', payload),
+      notice: await queueEmail(conn, store, customer.accountId, 'email_requested', {
+        to: row.email,
+        ...payload,
+      }),
+    };
   });
-  await deliver(deps, {
-    to: row.email,
-    subject: `Email change requested for your ${store.name} account`,
-    text: [
-      `Someone signed in to your ${store.name} account asked to change its email to ${input.email}.`,
-      'Nothing changes unless the link sent to that address is opened.',
-      'If this was not you, change your password.',
-    ].join('\n'),
-  });
+  await dispatch(deps, newEmail);
+  await dispatch(deps, notice);
 }
 
 /**
@@ -477,19 +394,17 @@ export async function deleteAccount(deps, store, customer, input, { requestId })
     config.auth.bcryptCost,
   );
   if (!row || !ok) throw wrongPassword();
-  await withTransaction(db, async (conn) => {
-    const { orders } = await repo.closeAccount(conn, store.businessId, customer.accountId);
-    await audit(conn, store, customer.accountId, 'customer.account_deleted', requestId, { orders });
-  });
-  await deliver(deps, {
-    to: row.email,
-    subject: `Your ${store.name} account was deleted`,
-    text: [
-      `Your ${store.name} account, saved addresses, wishlist and chats were deleted.`,
-      'The store keeps its order records. Contact the store to have your delivery details erased from them.',
-      'If this was not you, contact the store.',
-    ].join('\n'),
-  });
+  // An order placed at the same moment can deadlock with this; the repeat then finds it committed.
+  const emailId = await retryDeadlock(() =>
+    withTransaction(db, async (conn) => {
+      const { orders } = await repo.closeAccount(conn, store.businessId, customer.accountId);
+      await audit(conn, store, customer.accountId, 'customer.account_deleted', requestId, {
+        orders,
+      });
+      return queueEmail(conn, store, customer.accountId, 'deleted', { to: row.email });
+    }),
+  );
+  await dispatch(deps, emailId);
 }
 
 // --- Addresses ------------------------------------------------------------------------------

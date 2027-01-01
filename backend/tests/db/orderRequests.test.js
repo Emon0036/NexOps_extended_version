@@ -221,8 +221,7 @@ const acct = (path) => shop(`/account${path}`);
 const ordersPath = (id, path = '') => admin(biz.noksha, `/orders/${id}${path}`);
 const send = (options = {}) =>
   sendDueNotifications({ db: pool, config, mailer, logger: null, limit: 100, ...options });
-const mailTo = (email) =>
-  mailer.messages.filter((m) => m.to === email && /order NX-/.test(m.subject));
+const mailTo = (email) => mailer.messages.filter((m) => m.to === email && /#NX-/.test(m.subject));
 const fail = (res, status, code) => {
   expect(res.status, JSON.stringify(res.body)).toBe(status);
   if (code) expect(res.body.error.code).toBe(code);
@@ -491,8 +490,8 @@ describe('order emails', () => {
     const mails = mailTo(b.email);
     // Parallel senders do not promise an order between two messages.
     expect(mails.map((m) => m.subject).sort()).toEqual([
-      `Noksha: order ${b.number} is confirmed`,
-      `Noksha: order ${b.number} was placed`,
+      `We received your order – #${b.number}`,
+      `Your order has been confirmed – #${b.number}`,
     ]);
     expect(mails[1].text).toContain(`/store/noksha-shop/account/orders/${b.number}`);
     expect(mails.map((m) => m.text).join()).not.toMatch(/01711|House 12/);
@@ -510,7 +509,7 @@ describe('order emails', () => {
     };
     const state = async () => {
       const [[row]] = await pool.execute(
-        'SELECT state, attempts, outcome FROM order_notifications WHERE order_id = ?',
+        "SELECT state, attempts, outcome FROM order_notifications WHERE order_id = ? AND event_key = 'placed'",
         [b.id],
       );
       return row;
@@ -538,7 +537,7 @@ describe('order emails', () => {
       await send({ mailer: broken });
     }
     const [[last]] = await pool.execute(
-      'SELECT state, attempts FROM order_notifications WHERE order_id = ?',
+      "SELECT state, attempts FROM order_notifications WHERE order_id = ? AND event_key = 'placed'",
       [c.id],
     );
     expect(last).toMatchObject({ state: 'failed', attempts: 5 });
@@ -547,7 +546,7 @@ describe('order emails', () => {
   it('respects the choices, the confirmed address, guests and a store without email', async () => {
     const outcome = async (id) => {
       const [rows] = await pool.execute(
-        'SELECT event_key, state, outcome FROM order_notifications WHERE order_id = ? ORDER BY id',
+        "SELECT event_key, state, outcome FROM order_notifications WHERE order_id = ? AND event_key NOT LIKE 'owner:%' ORDER BY id",
         [id],
       );
       return rows.map((r) => [r.event_key, r.state, r.outcome].join(' '));
@@ -566,7 +565,11 @@ describe('order emails', () => {
       `request:${request.id}:declined sent `,
     ]);
     expect(mailTo(off.email)[0].text).toContain('Sorry, it left.');
-    expect(await outcome(unconfirmed.id)).toEqual(['placed skipped EMAIL_NOT_CONFIRMED']);
+    // Like a guest: the address given at checkout gets mail, with a private link to this order
+    // only, never a link into the account.
+    expect(await outcome(unconfirmed.id)).toEqual(['placed sent ']);
+    expect(mailTo(unconfirmed.email)[0].text).toMatch(/orders\/track#[A-Za-z0-9_-]{43}/);
+    expect(mailTo(unconfirmed.email)[0].text).not.toContain('/account/');
 
     const guest = await browser(app);
     const placed = await order(guest, [line('linen-shirt')]);

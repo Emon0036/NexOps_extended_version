@@ -18,11 +18,16 @@ import * as redemptions from '../promotions/redemptions.repository.js';
 import { loadBasket, optionFee, pricingLines } from './basket.js';
 import * as repo from './checkout.repository.js';
 import { MAX_LINE_QTY } from './checkout.schemas.js';
+import * as payments from '../payments/payments.repository.js';
+import { resubmitPayment, submitPayment, usableMethod } from '../payments/payments.service.js';
+import { publicPayment } from '../payments/paymentViews.js';
+import { enqueueOwner } from '../operations/notifications.repository.js';
 import { parseJson } from './publicShapes.js';
 import { findPublishedStore, listDeliveryOptions } from './storefront.repository.js';
 
 /**
- * Checkout for published stores: a server-side quote, cash-on-delivery order placement through
+ * Checkout for published stores: a server-side quote, order placement (cash on delivery, or a
+ * mobile wallet payment the owner checks by hand) through
  * the shared order path, tracking by an opaque, expiring token, and a signed-in customer's own
  * orders. Shoppers are an explicit non-member actor (no user ID); nothing here acts as the store
  * owner. Who the customer is comes only from their store session, never from the request body.
@@ -127,12 +132,15 @@ const maskPhone = (phone) =>
   phone ? `${'•'.repeat(Math.max(phone.length - 3, 0))}${phone.slice(-3)}` : null;
 
 /** What the holder of a tracking link may see: no full address, email or internal IDs. */
-function publicOrder(row, items, { events = [], promotions = [] } = {}) {
+function publicOrder(row, items, { events = [], promotions = [], attempts = [] } = {}) {
   return {
     orderNumber: row.order_number,
     status: row.status,
     paymentMethod: row.payment_method,
     paymentStatus: row.payment_status,
+    // The wallet payment the store checks by hand; null for cash on delivery.
+    payment: publicPayment(attempts, row),
+    demo: Boolean(row.is_demo),
     // Typed by staff; NexOps has no courier integration.
     delivery: {
       kind: row.delivery_kind ?? null,
@@ -170,16 +178,18 @@ function publicOrder(row, items, { events = [], promotions = [] } = {}) {
 
 async function orderParts(db, row) {
   const key = [String(row.business_id), String(row.id)];
-  const [items, events, promotions] = await Promise.all([
+  const [items, events, promotions, attempts] = await Promise.all([
     orders.listOrderItems(db, ...key),
     orders.listPublicOrderEvents(db, ...key),
     redemptions.listForOrder(db, ...key),
+    payments.listPayments(db, ...key),
   ]);
-  return [items, { events, promotions }];
+  return [items, { events, promotions, attempts }];
 }
 
 /**
- * Places a cash-on-delivery order. Everything the shopper sent except quantities, contact and
+ * Places an order. A wallet order starts unpaid and under review: nothing the shopper types can
+ * mark it as paid. Everything the shopper sent except quantities, contact and
  * address is only a claim: store, products, grants, prices, stock, offers and delivery fee are
  * re-read under lock, and `expectedTotal` must match the server's total.
  * @param {{ requestId?: string, trackingTtlDays: number,
@@ -192,7 +202,8 @@ export async function placeStoreOrder(db, slug, input, { requestId, trackingTtlD
   const businessId = String(store.business_id);
   const accountId = customer?.accountId ?? null;
   if (!store.guest_checkout && !accountId) throw signInRequired();
-  if (!store.cod_enabled)
+  const wallet = input.payment.method === 'COD' ? null : input.payment;
+  if (!wallet && !store.cod_enabled)
     throw new AppError(409, 'PAYMENT_UNAVAILABLE', MESSAGES.PAYMENT_UNAVAILABLE);
   const { items, contact, address, code } = input;
   // The referral is left out on purpose: it never changes what is bought.
@@ -207,6 +218,8 @@ export async function placeStoreOrder(db, slug, input, { requestId, trackingTtlD
     [address.line, address.city, address.area],
     input.note,
     String(cents(input.expectedTotal)),
+    // Only for wallets, so a cash order repeated across this release still matches itself.
+    ...(wallet ? [[wallet.method, wallet.senderNumber, wallet.transactionId]] : []),
   ]);
 
   // A retry of an order that already went through is answered first, even if the products
@@ -248,11 +261,12 @@ export async function placeStoreOrder(db, slug, input, { requestId, trackingTtlD
         const locked = await repo.lockPublishedStore(conn, slug);
         if (!locked || String(locked.business_id) !== businessId) throw storeNotFound();
         if (!locked.guest_checkout && !accountId) throw signInRequired();
-        if (!locked.cod_enabled)
+        if (!wallet && !locked.cod_enabled)
           throw new AppError(409, 'PAYMENT_UNAVAILABLE', MESSAGES.PAYMENT_UNAVAILABLE);
         const option = await repo.lockDeliveryOption(conn, businessId, input.deliveryOptionId);
         if (!option)
           throw new AppError(409, 'DELIVERY_OPTION_CHANGED', MESSAGES.DELIVERY_OPTION_CHANGED);
+        const method = wallet ? await usableMethod(conn, businessId, store.currency, wallet) : null;
         const grants = await repo.lockGrants(
           conn,
           businessId,
@@ -260,6 +274,8 @@ export async function placeStoreOrder(db, slug, input, { requestId, trackingTtlD
         );
         return {
           option,
+          method,
+          demo: Boolean(method?.demo),
           deliveryLabel: option.label,
           deliveryKind: option.kind,
           freeDeliveryMin: locked.free_delivery_min,
@@ -314,7 +330,7 @@ export async function placeStoreOrder(db, slug, input, { requestId, trackingTtlD
           now: new Date(),
         });
       },
-      async afterInsert(conn, { orderId, priced }) {
+      async afterInsert(conn, { orderId, priced, context, total, currency }) {
         await redemptions.insert(conn, {
           businessId,
           orderId,
@@ -322,9 +338,20 @@ export async function placeStoreOrder(db, slug, input, { requestId, trackingTtlD
           applied: priced.applied.map((a) => ({ ...a, amount: decimal(a.off) })),
         });
         await enqueue(conn, businessId, orderId, 'placed');
+        // A wallet order tells the owner once, with the payment to check.
+        if (!wallet) await enqueueOwner(conn, businessId, orderId, 'owner:order');
+        else
+          await submitPayment(conn, {
+            businessId,
+            orderId,
+            method: context.method,
+            payment: wallet,
+            amount: total,
+            currency,
+          });
       },
       expectedTotal: cents(input.expectedTotal),
-      paymentMethod: 'COD',
+      paymentMethod: wallet?.method ?? 'COD',
       shipping: {
         name: contact.name,
         phone: contact.phone,
@@ -381,6 +408,30 @@ export async function trackOrder(db, slug, token) {
     );
   }
   return { order: publicOrder(row, ...(await orderParts(db, row))) };
+}
+
+/** New payment details from the order page, after the store rejected the earlier ones. */
+export async function resubmitTrackedPayment(db, slug, { token, payment }, { requestId }) {
+  const hash = hashToken(token).toString('hex');
+  const result = await resubmitPayment(db, {
+    payment,
+    requestId,
+    async lockOwnOrder(conn) {
+      const row = await repo.findTrackedOrder(conn, slug, hash);
+      return row && orders.lockOrder(conn, String(row.business_id), String(row.id));
+    },
+  });
+  return { result, ...(await trackOrder(db, slug, token)) };
+}
+
+export async function resubmitAccountPayment(db, store, customer, orderNumber, payment, ctx) {
+  const result = await resubmitPayment(db, {
+    payment,
+    requestId: ctx.requestId,
+    lockOwnOrder: (conn) =>
+      orders.lockAccountOrder(conn, store.businessId, customer.accountId, orderNumber),
+  });
+  return { result, ...(await getAccountOrder(db, store, customer, orderNumber)) };
 }
 
 // --- A signed-in customer's own orders --------------------------------------------------------
