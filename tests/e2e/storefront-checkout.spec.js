@@ -68,12 +68,13 @@ test('guest checks out with cash on delivery and the owner confirms the order', 
   test.setTimeout(240_000);
   const business = await createBusinessViaApi(page.request, 'Tanti Loom');
   const base = `/businesses/${business.id}`;
+  const slug = `tanti-loom-${business.id}`;
   await api(
     page.request,
     'PUT',
     `${base}/storefront`,
     {
-      slug: 'tanti-loom',
+      slug,
       look: 'editorial',
       accentColor: '#2f5d50',
       tagline: 'Handloom cotton from Tangail',
@@ -122,7 +123,7 @@ test('guest checks out with cash on delivery and the owner confirms the order', 
   });
   const shop = await context.newPage();
   const checkConsole = guardConsole(shop);
-  await shop.goto('/store/tanti-loom/products/tangail-cotton-kurti');
+  await shop.goto(`/store/${slug}/products/tangail-cotton-kurti`);
   await shop.getByRole('button', { name: 'Increase quantity' }).click();
   await shop.getByRole('button', { name: 'Add to cart', exact: true }).click();
   await shop
@@ -160,7 +161,7 @@ test('guest checks out with cash on delivery and the owner confirms the order', 
   ).toBeVisible();
   const orderNumber = (await shop.getByText(/^NX-[0-9A-F]{16}$/).textContent()).trim();
   const trackingUrl = shop.url();
-  expect(trackingUrl).toMatch(/\/store\/tanti-loom\/orders\/track#[A-Za-z0-9_-]{43}$/);
+  expect(trackingUrl).toMatch(new RegExp(`/store/${slug}/orders/track#[A-Za-z0-9_-]{43}$`));
   await expect(shop.getByRole('button', { name: 'Cart, 0 items' })).toBeVisible();
   await captureAll(shop, 'confirmation');
 
@@ -195,6 +196,7 @@ test('guest checks out with cash on delivery and the owner confirms the order', 
   await expect(page.getByRole('button', { name: 'Dismiss notification' })).toHaveCount(0);
   // E05: reconcile a real COD checkout with the same date and status filters in Orders.
   await page.getByRole('link', { name: 'Ask AI' }).click();
+  await page.getByRole('button', { name: 'Business reports' }).click();
   await expect(page.getByText('Today at a glance')).toBeVisible();
   await page.getByRole('button', { name: 'আজ কত টাকার অর্ডার এসেছে?' }).click();
   await page.getByRole('button', { name: 'Ask AI', exact: true }).click();
@@ -248,10 +250,10 @@ test('guest checks out with cash on delivery and the owner confirms the order', 
   // Another visitor without the link sees no order; the device list is empty for them.
   const other = await browser.newContext({ storageState: GUEST, reducedMotion: 'reduce' });
   const stranger = await other.newPage();
-  await stranger.goto('/store/tanti-loom/orders/track');
+  await stranger.goto(`/store/${slug}/orders/track`);
   await expect(stranger.getByRole('heading', { name: 'Track an order' })).toBeVisible();
   await expect(stranger.getByText(orderNumber)).toHaveCount(0);
-  await stranger.goto(`/store/tanti-loom/orders/track#${'x'.repeat(43)}`);
+  await stranger.goto(`/store/${slug}/orders/track#${'x'.repeat(43)}`);
   await expect(stranger.getByRole('alert')).toContainText("couldn't find an order");
   await other.close();
   await context.close();
