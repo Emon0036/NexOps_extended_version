@@ -364,6 +364,8 @@ describe('route registration policy', () => {
         'POST /businesses/:businessId/orders/:id/requests/:requestId/received business orders.write',
         'POST /storefronts/:slug/account/orders/:orderNumber/requests customer',
         'POST /storefronts/:slug/account/orders/:orderNumber/requests/:requestId/withdraw customer',
+        'GET /storefronts/:slug/account/orders/:orderNumber/reviews customer',
+        'POST /storefronts/:slug/account/orders/:orderNumber/reviews customer',
         'POST /storefronts/:slug/account/orders/:orderNumber/reorder customer',
         'PATCH /storefronts/:slug/account/notifications customer',
         'GET /storefronts/:slug/account/orders customer',

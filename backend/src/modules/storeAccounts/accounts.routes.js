@@ -11,6 +11,8 @@ import {
   reorder,
   resubmitAccountPayment,
 } from '../storefront/checkout.service.js';
+import { accountReviewBody } from '../storeContent/content.schemas.js';
+import { accountReviewableItems, submitAccountReview } from '../storeContent/content.service.js';
 import { findOpenOrFormerStore, findPublishedStore } from '../storefront/storefront.repository.js';
 import {
   accountParams,
@@ -117,6 +119,11 @@ export function storeAccountRoutes({ db, config, mailer, logger, realtime }) {
     windowMs: FIFTEEN_MINUTES,
     limit: 10,
     keyGenerator: (req) => `customer-payment:${req.params.slug}:${req.customer.accountId}`,
+  });
+  const reviewLimit = limiter({
+    windowMs: FIFTEEN_MINUTES,
+    limit: 20,
+    keyGenerator: (req) => `customer-review:${req.params.slug}:${req.customer.accountId}`,
   });
   const resendLimit = limiter({
     windowMs: HOUR,
@@ -290,6 +297,31 @@ export function storeAccountRoutes({ db, config, mailer, logger, realtime }) {
         const { orderNumber, requestId } = req.valid.params;
         await withdrawRequest(db, req.store, req.customer, orderNumber, requestId, ctx(req));
         res.json(await getAccountOrder(db, req.store, req.customer, orderNumber));
+      },
+    },
+    {
+      method: 'get',
+      path: `${base}/orders/:orderNumber/reviews`,
+      access: 'customer',
+      schemas: { params: orderParams },
+      async handler(req, res) {
+        const { orderNumber } = req.valid.params;
+        res.json(await accountReviewableItems(db, req.store, req.customer, orderNumber));
+      },
+    },
+    {
+      method: 'post',
+      path: `${base}/orders/:orderNumber/reviews`,
+      access: 'customer',
+      limits: [reviewLimit],
+      schemas: { params: orderParams, body: accountReviewBody },
+      async handler(req, res) {
+        const { orderNumber } = req.valid.params;
+        res
+          .status(202)
+          .json(
+            await submitAccountReview(db, req.store, req.customer, orderNumber, req.valid.body),
+          );
       },
     },
     {

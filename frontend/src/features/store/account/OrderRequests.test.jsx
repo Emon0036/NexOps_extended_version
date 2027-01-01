@@ -102,6 +102,50 @@ beforeEach(() => {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
 });
 
+describe('reviews of a delivered order', () => {
+  const items = {
+    [`GET ${base}/reviews`]: () => [
+      200,
+      {
+        delivered: true,
+        items: [
+          { itemId: '11', name: 'Black Shirt', reviewed: false },
+          { itemId: '12', name: 'Rose Attar', reviewed: true },
+        ],
+      },
+    ],
+  };
+
+  it('lets a signed-in customer rate an item they have not reviewed yet', async () => {
+    const reviews = [];
+    const { user } = setup(baseOrder, {
+      ...items,
+      [`POST ${base}/reviews`]: ({ body }) => {
+        reviews.push(body);
+        return [202, { received: true }];
+      },
+    });
+    const area = within(await screen.findByRole('region', { name: 'Review your items' }));
+    expect(area.getByText('(reviewed)')).toBeInTheDocument();
+    expect(area.queryByText('Review Rose Attar')).not.toBeInTheDocument();
+    await user.click(area.getByText('Review Black Shirt'));
+    await user.click(area.getByRole('radio', { name: '5 stars' }));
+    await user.type(area.getByLabelText(/Name shown/), 'Nusrat');
+    await user.type(area.getByLabelText(/Your review/), 'Soft and well made.');
+    await user.click(area.getByRole('button', { name: 'Submit review' }));
+    expect(await area.findByText(/appears once the store has published it/)).toBeInTheDocument();
+    expect(reviews).toEqual([
+      { itemId: '11', rating: 5, name: 'Nusrat', body: 'Soft and well made.' },
+    ]);
+  });
+
+  it('is not offered before delivery', async () => {
+    setup({ ...baseOrder, status: 'shipped', canReturn: false }, items);
+    await screen.findByRole('heading', { name: `Order ${NUMBER}` });
+    expect(screen.queryByText('Review your items')).not.toBeInTheDocument();
+  });
+});
+
 describe('order requests', () => {
   it('sends only the units chosen and offers none that already came back', async () => {
     const { sent, user } = setup(baseOrder);

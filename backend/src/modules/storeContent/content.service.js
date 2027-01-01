@@ -6,7 +6,7 @@ import { hashToken, randomToken } from '../../shared/security/tokens.js';
 import { insertAuditLog } from '../audit/audit.repository.js';
 import { enqueueEmail } from '../operations/notifications.repository.js';
 import { dispatch } from '../operations/notifications.service.js';
-import { findTrackedOrder } from '../storefront/checkout.repository.js';
+import { findAccountOrder, findTrackedOrder } from '../storefront/checkout.repository.js';
 import { findPublicProduct, findPublishedStore } from '../storefront/storefront.repository.js';
 import * as repo from './content.repository.js';
 
@@ -102,11 +102,17 @@ export async function askQuestion(db, slug, productSlug, input) {
 }
 
 /**
- * The delivered order behind a tracking link. The link is the buyer's proof of purchase: names,
- * phone numbers and email addresses are never used to decide who bought something.
+ * The order behind a tracking link, or one placed while signed in to this account. Those two prove
+ * the purchase: names, phone numbers and email addresses are never used to decide who bought
+ * something.
  */
-async function deliveredOrder(db, slug, token) {
+async function trackedOrder(db, slug, token) {
   const order = await findTrackedOrder(db, slug, digest(token));
+  if (!order) throw notFound();
+  return order;
+}
+async function accountOrder(db, store, customer, orderNumber) {
+  const order = await findAccountOrder(db, store.businessId, customer.accountId, orderNumber);
   if (!order) throw notFound();
   return order;
 }
@@ -122,8 +128,12 @@ async function orderLines(db, order) {
   return rows;
 }
 
-export async function reviewableItems(db, slug, token) {
-  const order = await deliveredOrder(db, slug, token);
+export const reviewableItems = async (db, slug, token) =>
+  itemsToReview(db, await trackedOrder(db, slug, token));
+export const accountReviewableItems = async (db, store, customer, orderNumber) =>
+  itemsToReview(db, await accountOrder(db, store, customer, orderNumber));
+
+async function itemsToReview(db, order) {
   if (order.status !== 'delivered') return { delivered: false, items: [] };
   return {
     delivered: true,
@@ -135,8 +145,12 @@ export async function reviewableItems(db, slug, token) {
   };
 }
 
-export async function submitReview(db, slug, input) {
-  const order = await deliveredOrder(db, slug, input.token);
+export const submitReview = async (db, slug, { token, ...review }) =>
+  saveReview(db, await trackedOrder(db, slug, token), review);
+export const submitAccountReview = async (db, store, customer, orderNumber, review) =>
+  saveReview(db, await accountOrder(db, store, customer, orderNumber), review);
+
+async function saveReview(db, order, input) {
   if (order.status !== 'delivered')
     throw new AppError(409, 'NOT_DELIVERED', 'You can review this order once it is delivered.');
   const line = (await orderLines(db, order)).find((l) => String(l.id) === input.itemId);

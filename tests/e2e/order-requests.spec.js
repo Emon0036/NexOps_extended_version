@@ -261,6 +261,19 @@ test('a shopper returns part of an order and asks to cancel another; the owner a
   await expect(buyer.getByText('Items received', { exact: true })).toBeVisible();
   await expect(buyer.getByText(/Give it to our rider on Sunday/)).toBeVisible();
   await expect(buyer.getByText('Given back, as recorded by the store')).toBeVisible();
+  const reviews = buyer.getByRole('region', { name: 'Review your items' });
+  const shirtReview = reviews.getByRole('group').filter({ hasText: 'Review Black Shirt' }).first();
+  await shirtReview.getByText('Review Black Shirt').click();
+  await shirtReview.getByLabel('4 stars').check();
+  await shirtReview.getByLabel('Name shown with your review').fill('Nusrat');
+  await shirtReview
+    .getByLabel('Your review', { exact: true })
+    .fill('Good cloth, but it runs small.');
+  await capture(buyer, 'account-review');
+  await shirtReview.getByRole('button', { name: 'Submit review' }).click();
+  await expect(reviews.getByText('appears once the store has published it')).toBeVisible();
+  await buyer.reload();
+  await expect(reviews.getByText('(reviewed)')).toBeVisible();
   await capture(buyer, 'account-order');
 
   // The printed page is the receipt alone.
@@ -268,6 +281,7 @@ test('a shopper returns part of an order and asks to cancel another; the owner a
   await expect(buyer.getByRole('banner')).toBeHidden();
   await expect(buyer.getByRole('contentinfo')).toBeHidden();
   await expect(buyer.getByRole('button', { name: 'Print receipt' })).toBeHidden();
+  await expect(buyer.getByText('Review your items')).toBeHidden();
   await expect(buyer.getByText('৳2,580')).toBeVisible();
   await buyer.setViewportSize({ width: 794, height: 1123 });
   await buyer.screenshot({ path: `${SHOTS}/receipt-print.png`, fullPage: true });
@@ -313,6 +327,8 @@ test('a shopper returns part of an order and asks to cancel another; the owner a
     .poll(async () => (await mailsTo(email)).filter((m) => m.subject.includes(second)).length)
     .toBe(2);
   const about = (await mailsTo(email)).filter((m) => m.subject.includes(first));
+  const delivered = about.find((m) => m.subject.startsWith('Your order was delivered'));
+  expect(delivered.raw).toContain('Review your items');
   expect(about.map((m) => m.subject.split(' – ')[0]).sort()).toEqual(
     [
       'We received your order',

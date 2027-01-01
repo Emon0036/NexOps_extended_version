@@ -135,6 +135,12 @@ describe('templates', () => {
     expect(bangla.subject).toContain('নিশ্চিত হয়েছে');
   });
 
+  it('asks for a review once the order has arrived, and not before', () => {
+    for (const name of ['delivered', 'collected'])
+      expect(samplePreview(name, { ...brand, lang: 'en' }).text).toContain('Review your items: ');
+    expect(samplePreview('shipped', { ...brand, lang: 'en' }).text).not.toContain('Review');
+  });
+
   it('can preview every editable email, and its built-in words use only known fields', () => {
     for (const [code, { fields }] of Object.entries(EDITABLE)) {
       expect(PREVIEWS).toHaveProperty(code);

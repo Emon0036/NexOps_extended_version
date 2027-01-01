@@ -4,11 +4,18 @@ import { Link, useParams } from 'react-router';
 import { formatMoney } from '../../../shared/lib/money.js';
 import { useResource } from '../../../shared/lib/useResource.js';
 import { CourierNote, OrderProgress, Receipt } from '../OrderParts.jsx';
+import { OrderReviews } from '../OrderReviews.jsx';
 import { longDate, statusLabel } from '../orderText.js';
 import { PaymentStatus } from '../PaymentStatus.jsx';
 import { useStore } from '../StoreContext.js';
 import { useAccount } from './AccountContext.js';
-import { getAccountOrder, listAccountOrders, sendAccountPayment } from './accountApi.js';
+import {
+  getAccountOrder,
+  getAccountReviewItems,
+  listAccountOrders,
+  sendAccountPayment,
+  sendAccountReview,
+} from './accountApi.js';
 import { OrderActions, OrderRequests } from './OrderRequests.jsx';
 import { useAccountAction } from './useAccountAction.js';
 
@@ -176,6 +183,14 @@ export function AccountOrderView({ orderNumber }) {
       <OrderActions order={order} />
       <OrderProgress order={order} />
       <CourierNote delivery={order.delivery} />
+      {order.status === 'delivered' && (
+        <OrderReviews
+          id={`${account.id}:${orderNumber}`}
+          load={(signal) => run(() => getAccountReviewItems(slug, orderNumber, signal))}
+          send={(review) => run(() => sendAccountReview(slug, orderNumber, review))}
+          className="mt-8 border-t s-rule pt-6 print:hidden"
+        />
+      )}
       {order.payment && (
         <div className="mt-6">
           <PaymentStatus

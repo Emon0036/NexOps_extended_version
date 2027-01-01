@@ -302,6 +302,8 @@ export function orderEmail(template, brand, order) {
   };
 
   const canResend = template === 'payment_rejected' && wallet?.canResubmit;
+  // The order page behind the button has the review form once the order is delivered.
+  const canReview = ['delivered', 'collected'].includes(template);
   const blocks = [
     { type: 'text', text: say(copy.message) },
     order.demo && {
@@ -338,13 +340,23 @@ export function orderEmail(template, brand, order) {
     },
     { type: 'facts', rows: facts },
     table,
+    canReview &&
+      order.link && {
+        type: 'text',
+        text: say([
+          'Tell other shoppers what you think: rate each item from 1 to 5 stars and write a few words.',
+          'অন্য ক্রেতাদের আপনার মতামত জানান: প্রতিটি পণ্যে ১ থেকে ৫ স্টার দিন এবং কয়েকটি কথা লিখুন।',
+        ]),
+      },
     order.link && {
       type: 'button',
       label: canResend
         ? say(['Send payment details again', 'আবার পেমেন্টের তথ্য দিন'])
-        : template === 'confirmed' || template === 'shipped'
-          ? say(['Track order', 'অর্ডার ট্র্যাক করুন'])
-          : say(['See your order', 'আপনার অর্ডার দেখুন']),
+        : canReview
+          ? say(['Review your items', 'পণ্যের রিভিউ দিন'])
+          : template === 'confirmed' || template === 'shipped'
+            ? say(['Track order', 'অর্ডার ট্র্যাক করুন'])
+            : say(['See your order', 'আপনার অর্ডার দেখুন']),
       url: order.link,
     },
   ];

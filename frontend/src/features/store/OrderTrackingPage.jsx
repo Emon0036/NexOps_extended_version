@@ -7,6 +7,7 @@ import { useAccount } from './account/AccountContext.js';
 import { Crumbs } from './Crumbs.jsx';
 import { CourierNote, OrderProgress, Receipt } from './OrderParts.jsx';
 import { longDate } from './orderText.js';
+import { getReviewItems, submitReview } from './contentApi.js';
 import { OrderReviews } from './OrderReviews.jsx';
 import { PaymentStatus } from './PaymentStatus.jsx';
 import { savedOrders, trackingPath } from './savedOrders.js';
@@ -83,7 +84,13 @@ function OrderView({ order, placed, link, token, emailUpdates, onOrder }) {
             order={order}
             onSend={async (payment) => onOrder((await sendPayment(slug, token, payment)).order)}
           />
-          {order.status === 'delivered' && <OrderReviews token={token} />}
+          {order.status === 'delivered' && (
+            <OrderReviews
+              id={token}
+              load={() => getReviewItems(slug, token)}
+              send={(review) => submitReview(slug, { token, ...review })}
+            />
+          )}
         </div>
         <div className="grid min-w-0 gap-6">
           <div className="n-panel">
