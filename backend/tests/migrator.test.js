@@ -89,6 +89,7 @@ describe('loadMigrations', () => {
       '0045_retention_loyalty',
       '0046_security_2fa_entitlements',
       '0047_email_customization',
+      '0048_conversational_intelligence',
     ]);
     for (const migration of migrations) {
       expect(migration.checksum).toMatch(/^[0-9a-f]{64}$/);

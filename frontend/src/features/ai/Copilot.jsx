@@ -11,6 +11,7 @@ import { Field, Input, Textarea } from '../../shared/ui/form.jsx';
 import { Skeleton } from '../../shared/ui/states.jsx';
 import { RETURN_REASON_LABEL } from '../orders/returnReasons.js';
 import { dailyReport, askCopilot } from './aiApi.js';
+import { CopilotChat } from './CopilotChat.jsx';
 
 const prompts = {
   orders: 'Which orders are pending?',
@@ -431,7 +432,7 @@ function Report({ data, id }) {
 
 export function Copilot({ businessId, role, context, children }) {
   const resultRef = useRef(null);
-  const [detail, setDetail] = useState(false);
+  const [view, setView] = useState('reports');
   const [question, setQuestion] = useState(
     Object.hasOwn(prompts, context) && canOpen(role, context) ? prompts[context] : '',
   );
@@ -474,22 +475,26 @@ export function Copilot({ businessId, role, context, children }) {
   }
   return (
     <>
-      {children && (
-        <div className="mb-4 flex flex-wrap gap-2">
-          {['Business reports', 'Inventory detail'].map((name, i) => (
-            <Button
-              key={name}
-              size="sm"
-              aria-pressed={detail === !!i}
-              variant={detail === !!i ? 'secondary' : 'ghost'}
-              onClick={() => setDetail(!!i)}
-            >
-              {name}
-            </Button>
-          ))}
-        </div>
-      )}
-      {detail ? (
+      <div className="mb-4 flex flex-wrap gap-2">
+        {[
+          ['reports', 'Business reports'],
+          ['chat', 'Copilot Chat'],
+          ...(children ? [['detail', 'Inventory detail']] : []),
+        ].map(([key, name]) => (
+          <Button
+            key={key}
+            size="sm"
+            aria-pressed={view === key}
+            variant={view === key ? 'secondary' : 'ghost'}
+            onClick={() => setView(key)}
+          >
+            {name}
+          </Button>
+        ))}
+      </div>
+      {view === 'chat' ? (
+        <CopilotChat businessId={businessId} role={role} />
+      ) : view === 'detail' && children ? (
         children
       ) : (
         <div className="grid items-start gap-4 xl:grid-cols-2">

@@ -5,6 +5,9 @@ import { insertAuditLog } from '../audit/audit.repository.js';
 import { recordUsage } from '../ai/ai.repository.js';
 import { createAiProvider, AiProviderError } from '../ai/ai.provider.js';
 import { PROVIDER_FAILURES, reserveAiQuota } from '../ai/ai.service.js';
+import { classifyCustomerMessage, handoffCustomerMessage } from '../ai/conversationEngine.js';
+import { createOrReuseHandoff } from '../ai/handoff.service.js';
+import { extractMemorySignals, loadMemory, saveMemory } from '../ai/memory.service.js';
 import { lockAccount } from '../storeAccounts/accounts.repository.js';
 import { customerUnauthenticated } from '../storeAccounts/customerSession.js';
 import { listAccountOrders } from '../storefront/checkout.repository.js';
@@ -273,7 +276,7 @@ async function orderReply(db, store, text, customer) {
     : reply('orderMissing', { orderHelp: true, suggestHandoff: true });
 }
 
-async function assistantReply(db, config, store, session, customer, input, provider) {
+async function assistantReply(db, config, store, session, customer, input, provider, realtime) {
   const sample = customer.body;
   const fallback = (key, extra = {}) => ({
     author: 'system',
@@ -281,6 +284,50 @@ async function assistantReply(db, config, store, session, customer, input, provi
     cards: { suggestHandoff: true, ...extra },
   });
   if (!aiReady(config, store)) return fallback('unavailable', { flag: 'ai_unavailable' });
+
+  // Classify intent, language, greetings/off-topic, and escalation triggers before hitting the LLM
+  const priorMemory = await loadMemory(db, store.business_id, 'webchat', session.id).catch(() => ({
+    state: {},
+  }));
+  const classification = classifyCustomerMessage(sample, {
+    hasProductContext: Boolean(priorMemory?.state?.currentProduct || input.page?.productSlug),
+  });
+  const signals = extractMemorySignals(sample);
+  await saveMemory(db, store.business_id, 'webchat', session.id, {
+    ...signals,
+    lastIntent: classification.intent,
+  }).catch(() => {});
+
+  if (
+    classification.directReply &&
+    (classification.intent === 'off_topic' || classification.intent === 'security_probe')
+  ) {
+    return {
+      author: 'ai',
+      body: classification.directReply,
+      cards: {},
+    };
+  }
+
+  if (classification.needsHuman) {
+    const { created } = await createOrReuseHandoff(db, {
+      businessId: store.business_id,
+      channel: 'webchat',
+      conversationKey: String(session.id),
+      webChatSessionId: session.id,
+      priority: classification.handoffPriority ?? 'normal',
+      reason: classification.handoffReason ?? 'needs_human',
+      summary: sample.slice(0, 400),
+      realtime: realtime?.io
+        ? { emitToBusiness: (bId, ev, p) => realtime.io.to(`inbox:${bId}`).emit(ev, p) }
+        : null,
+    }).catch(() => ({ created: true }));
+    return {
+      author: 'ai',
+      body: created ? handoffCustomerMessage(classification.language) : say('unavailable', sample),
+      cards: { suggestHandoff: true, flag: classification.handoffReason ?? 'needs_human' },
+    };
+  }
 
   const hourAgo = new Date(Date.now() - 60 * 60 * 1000);
   if (
@@ -295,6 +342,7 @@ async function assistantReply(db, config, store, session, customer, input, provi
     history: history.map((row) => ({ author: row.author, body: row.body })),
     page: input.page,
     cart: input.cart ?? [],
+    sessionId: session.id,
   });
   if (!(await reserveAiQuota(db, config, store.business_id, { storefront: true }))) {
     return fallback('busy', { flag: 'daily_limit' });
@@ -447,7 +495,7 @@ export async function sendChatMessage(
   if (current.status === 'ai') {
     const answer =
       (await orderReply(db, store, input.text, shopper)) ??
-      (await assistantReply(db, config, store, current, customer, input, provider));
+      (await assistantReply(db, config, store, current, customer, input, provider, realtime));
     try {
       const replyId = await repo.insertMessage(db, store.business_id, session.id, {
         ...answer,

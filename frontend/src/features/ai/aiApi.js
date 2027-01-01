@@ -49,3 +49,28 @@ export function aiErrorMessage(error) {
 export const dailyReport = (id, signal) => apiRequest(root(id) + '/copilot', { signal });
 export const askCopilot = (id, body) =>
   apiRequest(root(id) + '/copilot', { method: 'POST', body, timeoutMs: GENERATION_TIMEOUT_MS });
+
+export const listCopilotConversations = (id, signal) =>
+  apiRequest(`${root(id)}/copilot/conversations`, { signal });
+export const getCopilotMessages = (id, conversationId, signal) =>
+  apiRequest(`${root(id)}/copilot/conversations/${conversationId}/messages`, { signal });
+export const renameCopilotConversation = (id, conversationId, title) =>
+  apiRequest(`${root(id)}/copilot/conversations/${conversationId}`, {
+    method: 'PATCH',
+    body: { title },
+  });
+export const deleteCopilotConversation = (id, conversationId) =>
+  apiRequest(`${root(id)}/copilot/conversations/${conversationId}`, { method: 'DELETE' });
+export const chatWithCopilot = (id, body) =>
+  apiRequest(`${root(id)}/copilot/chat`, {
+    method: 'POST',
+    body,
+    timeoutMs: GENERATION_TIMEOUT_MS,
+  });
+export const getProactiveAlerts = (id, signal) => apiRequest(`${root(id)}/alerts`, { signal });
+export const listHandoffs = (id, params = {}, signal) => {
+  const qs = new URLSearchParams(params).toString();
+  return apiRequest(`${root(id)}/handoffs${qs ? `?${qs}` : ''}`, { signal });
+};
+export const updateHandoff = (id, handoffId, body) =>
+  apiRequest(`${root(id)}/handoffs/${handoffId}`, { method: 'PATCH', body });

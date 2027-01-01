@@ -3,6 +3,9 @@ import { insertAuditLog } from '../audit/audit.repository.js';
 import { sendMessage } from '../messenger/messenger.service.js';
 import * as repo from './ai.repository.js';
 import { autopilotDraft } from './ai.service.js';
+import { classifyCustomerMessage, handoffCustomerMessage } from './conversationEngine.js';
+import { createOrReuseHandoff, findOpenHandoff } from './handoff.service.js';
+import { extractMemorySignals, loadMemory, saveMemory } from './memory.service.js';
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -49,6 +52,11 @@ export async function runAutopilot({
 }) {
   if (!(await autopilotOn(db, config, businessId))) return null;
   if (!(await stillLatest(db, businessId, conversationId, triggerMessageId))) return null;
+  // Never restart automatic replies while an open human handoff is active for this conversation.
+  const openHandoff = await findOpenHandoff(db, businessId, 'messenger', conversationId).catch(
+    () => null,
+  );
+  if (openHandoff) return null;
 
   const runId = await repo.claimAutopilotRun(db, businessId, conversationId, triggerMessageId);
   if (!runId) return null; // Already handled (webhook replay or a second worker).
@@ -90,6 +98,88 @@ export async function runAutopilot({
       return await finish('handed_over', 'conversation_limit');
     }
 
+    // Classify message intent, language, greetings/off-topic, and urgent escalation triggers
+    const latestMsg = await repo.latestMessage(db, businessId, conversationId);
+    const latestText = String(latestMsg?.message_text ?? '');
+    const priorMemory = await loadMemory(db, businessId, 'messenger', conversationId).catch(() => ({
+      state: {},
+    }));
+    const classification = classifyCustomerMessage(latestText, {
+      hasProductContext: Boolean(priorMemory?.state?.currentProduct),
+    });
+    const signals = extractMemorySignals(latestText);
+    await saveMemory(db, businessId, 'messenger', conversationId, {
+      ...signals,
+      lastIntent: classification.intent,
+    }).catch(() => {});
+
+    // Handle urgent/explicit human escalations cleanly with dedupe & priority
+    if (classification.needsHuman) {
+      const { created } = await createOrReuseHandoff(db, {
+        businessId,
+        channel: 'messenger',
+        conversationKey: String(conversationId),
+        conversationId,
+        priority: classification.handoffPriority ?? 'normal',
+        reason: classification.handoffReason ?? 'needs_human',
+        summary: latestText.slice(0, 400),
+        realtime: io ? { emitToBusiness: (bId, ev, p) => io.to(`inbox:${bId}`).emit(ev, p) } : null,
+      });
+      if (created && (await autopilotOn(db, config, businessId))) {
+        try {
+          await sendMessage(
+            db,
+            config,
+            { businessId },
+            {
+              userId: null,
+              name: 'AI auto-pilot',
+              requestId: `autopilot:${runId}`,
+              authorKind: 'ai_autopilot',
+            },
+            conversationId,
+            {
+              text: handoffCustomerMessage(classification.language),
+              clientRequestId: randomUUID(),
+            },
+          );
+        } catch {
+          // Handoff is still recorded even if Messenger send fails.
+        }
+      }
+      return await finish('handed_over', classification.handoffReason ?? 'needs_human');
+    }
+
+    // Natural greetings, thank-yous, and polite off-topic redirects never need human handoff
+    if (classification.directReply) {
+      if (!(await autopilotOn(db, config, businessId))) {
+        return await finish('handed_over', 'turned_off');
+      }
+      if (!(await stillLatest(db, businessId, conversationId, triggerMessageId))) {
+        return await finish('handed_over', 'superseded');
+      }
+      try {
+        const { message } = await sendMessage(
+          db,
+          config,
+          { businessId },
+          {
+            userId: null,
+            name: 'AI auto-pilot',
+            requestId: `autopilot:${runId}`,
+            authorKind: 'ai_autopilot',
+          },
+          conversationId,
+          { text: classification.directReply, clientRequestId: randomUUID() },
+        );
+        return await finish('sent', null, message?.id ?? null);
+      } catch (error) {
+        const [outcome, reason] = SEND_FAILURES[error?.code] ?? ['failed', 'send_failed'];
+        logger?.warn({ code: error?.code ?? 'SEND_ERROR' }, 'AI auto-pilot send failed');
+        return await finish(outcome, reason);
+      }
+    }
+
     let suggestion;
     try {
       ({ suggestion } = await autopilotDraft(db, config, businessId, conversationId, provider));
@@ -97,8 +187,20 @@ export async function runAutopilot({
       logger?.warn({ code: error?.code ?? 'AI_ERROR' }, 'AI auto-pilot draft failed');
       return await finish('handed_over', 'ai_error');
     }
-    if (suggestion.needsHuman) return await finish('handed_over', 'not_confident');
-    if (!suggestion.sources?.length) return await finish('handed_over', 'no_source');
+    if (suggestion.needsHuman || !suggestion.sources?.length) {
+      const reason = suggestion.needsHuman ? 'not_confident' : 'no_source';
+      await createOrReuseHandoff(db, {
+        businessId,
+        channel: 'messenger',
+        conversationKey: String(conversationId),
+        conversationId,
+        priority: 'normal',
+        reason,
+        summary: latestText.slice(0, 400),
+        realtime: io ? { emitToBusiness: (bId, ev, p) => io.to(`inbox:${bId}`).emit(ev, p) } : null,
+      }).catch(() => {});
+      return await finish('handed_over', reason);
+    }
 
     // Generation takes seconds: the owner may have paused it, or someone may have replied.
     if (!(await autopilotOn(db, config, businessId))) {
