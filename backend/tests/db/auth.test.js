@@ -444,6 +444,66 @@ describe('logout', () => {
   });
 });
 
+describe('change name and email', () => {
+  const me = '/api/v1/auth/me';
+
+  it('changes the name without a password', async () => {
+    const { client, email, res } = await registered();
+    const r = await client.patch(me, { name: '  Karim Uddin ' });
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ user: { id: res.body.user.id, name: 'Karim Uddin', email } });
+    expect((await client.get(me)).body.user.name).toBe('Karim Uddin');
+    expect(await auditActions(res.body.user.id)).toContain('user.name_changed');
+  });
+
+  it('changes the email only with the password, and signs in with the new one', async () => {
+    const { client, email, res } = await registered();
+    const next = uniqueEmail('moved');
+    for (const currentPassword of [undefined, 'not it at all']) {
+      const r = await client.patch(me, { name: 'Changed', email: next, currentPassword });
+      expect(r.status).toBe(400);
+      expect(r.body.error.code).toBe('INVALID_CURRENT_PASSWORD');
+    }
+    expect((await client.get(me)).body.user).toMatchObject({ name: 'Rahim Uddin', email });
+
+    const r = await client.patch(me, {
+      email: next.toUpperCase(),
+      currentPassword: STRONG_PASSWORD,
+    });
+    expect(r.status).toBe(200);
+    expect(r.body.user.email).toBe(next);
+    const signIn = async (address) =>
+      (
+        await (
+          await browser(app)
+        ).post('/api/v1/auth/login', {
+          email: address,
+          password: STRONG_PASSWORD,
+        })
+      ).status;
+    expect(await signIn(next)).toBe(200);
+    expect(await signIn(email)).toBe(401);
+    expect(await auditActions(res.body.user.id)).toContain('user.email_changed');
+  });
+
+  it('refuses a taken email, unknown fields and an empty change', async () => {
+    const other = await registered();
+    const { client, email } = await registered();
+    const taken = await client.patch(me, {
+      name: 'Changed',
+      email: other.email,
+      currentPassword: STRONG_PASSWORD,
+    });
+    expect(taken.status).toBe(409);
+    expect(taken.body.error.code).toBe('EMAIL_TAKEN');
+    expect((await client.patch(me, { name: 'X', status: 'active' })).status).toBe(400);
+    expect((await client.patch(me, {})).status).toBe(400);
+    expect((await client.patch(me, { name: ' ' })).status).toBe(400);
+    expect((await client.get(me)).body.user).toMatchObject({ name: 'Rahim Uddin', email });
+    expect((await (await browser(app)).patch(me, { name: 'X' })).status).toBe(401);
+  });
+});
+
 describe('change password', () => {
   it('requires the correct current password', async () => {
     const { client } = await registered();

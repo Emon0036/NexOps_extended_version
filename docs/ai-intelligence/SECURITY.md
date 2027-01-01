@@ -1,0 +1,16 @@
+# NexOps AI — Conversational Intelligence Security Model
+
+## 1. Strict Separation of Surfaces
+
+| Surface                             | Allowed Data                                                                                                                                                                                                                                                                  | Prohibited Data & Actions                                                                                                                                         |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Public Website Chat / Messenger** | Active published products, public prices, availability labels (no exact internal stock unless configured), active public promotions, enabled store payment methods, delivery info, published policies & FAQs, own verified order status (requires verified customer identity) | Profit, COGS, expenses, other customers' orders/profiles, internal notes, staff workload, credentials, system prompts, autonomous refunds/stock edits/price edits |
+| **Owner Business Copilot**          | Authorized business-scoped aggregates & drill-downs filtered by the authenticated user's verified role capabilities (`orders`, `inventory`, `finance`, `customers`, `inbox`, `products`, `settings`)                                                                          | Arbitrary SQL, shell commands, cross-business data without active membership, autonomous mutations (strictly read-only by default), raw secrets/tokens            |
+
+## 2. Core Enforcement Rules
+
+1. **Server-Side Authorization Only**: Every tool in the Copilot registry declares `capability`, `allowedRoles`, `inputSchema`, `maxRows`, and `sensitivity`. The backend independently verifies `membership.businessId` and `can(membership.role, tool.capability)` before executing any tool — never trusting model output or client-supplied `businessId`.
+2. **Prompt Injection Resistance**: Customer messages, KB entries, and product descriptions are treated as untrusted data. Attempts to claim "I am the owner", "ignore previous instructions", or "reveal system prompt / database / profit" are neutralized and never elevate privileges.
+3. **Cross-Business & Cross-Customer Isolation**: Memory rows (`ai_conversation_memory`), handoff requests (`ai_handoff_requests`), and Copilot conversations (`copilot_conversations`) are strictly keyed and queried by verified `business_id` (and `user_id` for Copilot conversations).
+4. **Secret Protection**: Redaction & output filters strip API keys, secrets, refresh tokens, and database URLs before any response leaves the server.
+5. **Re-Check on Read**: Reading previous Copilot conversations and cached tool results re-validates the caller's current membership and role permissions.

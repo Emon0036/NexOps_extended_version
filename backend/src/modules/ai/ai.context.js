@@ -1,4 +1,5 @@
 import { listAssistantProducts } from '../storefront/storefront.repository.js';
+import { loadMemory } from './memory.service.js';
 import { redactForProvider } from './redact.js';
 import * as repo from './ai.repository.js';
 
@@ -219,12 +220,66 @@ export async function buildContext(db, businessId, { conversationId, testMessage
 
   const collections = await linkedCollections(db, businessId, promoted, storeSlug, refs, links);
 
+  // Enabled public payment methods & active promotions (never expose secrets or private account numbers)
+  const targetBizId = promoted ? String(promoted.store.store_business_id) : businessId;
+  const [[storeRow], [walletRows], [promoRows], memory] = await Promise.all([
+    db
+      .execute('SELECT cod_enabled FROM storefronts WHERE business_id = ? LIMIT 1', [targetBizId])
+      .catch(() => [[]]),
+    db
+      .execute(
+        `SELECT name, demo FROM store_payment_methods
+         WHERE business_id = ? AND enabled = TRUE
+         ORDER BY position ASC, id ASC LIMIT 10`,
+        [targetBizId],
+      )
+      .catch(() => [[]]),
+    db
+      .execute(
+        `SELECT name, kind, amount, percent, code
+         FROM promotions
+         WHERE business_id = ? AND status = 'active'
+           AND (starts_at IS NULL OR starts_at <= NOW())
+           AND (ends_at IS NULL OR ends_at >= NOW())
+         ORDER BY priority ASC, id DESC LIMIT 10`,
+        [targetBizId],
+      )
+      .catch(() => [[]]),
+    conversationId
+      ? loadMemory(db, businessId, 'messenger', conversationId).catch(() => ({ summary: null }))
+      : Promise.resolve({ summary: null }),
+  ]);
+
+  const paymentMethods = [];
+  if (storeRow?.[0] && Number(storeRow[0].cod_enabled)) {
+    paymentMethods.push('Cash on Delivery (COD)');
+  }
+  for (const w of walletRows ?? []) {
+    paymentMethods.push(
+      w.demo ? `${w.name} (demo/test only, not real)` : `${w.name} (mobile wallet)`,
+    );
+  }
+
+  const promotions = (promoRows ?? []).map((p) => ({
+    name: p.name,
+    discount:
+      p.kind === 'percent'
+        ? `${p.percent}% off`
+        : p.kind === 'free_delivery'
+          ? 'Free delivery'
+          : `${p.amount} ${business.currency} off`,
+    ...(p.code ? { code: p.code } : {}),
+  }));
+
   return {
     context: {
       business: { name: business.name, currency: business.currency },
       knowledge,
       products,
       ...(collections.length ? { collections } : {}),
+      ...(paymentMethods.length ? { paymentMethods } : {}),
+      ...(promotions.length ? { activePromotions: promotions } : {}),
+      ...(memory?.summary ? { conversationMemory: memory.summary } : {}),
       conversation,
     },
     refs,

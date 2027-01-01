@@ -140,7 +140,7 @@ export async function processMetaWebhookBatch({
  * @returns {{ stop: () => void, wake: () => void, drain: () => Promise<object>,
  *   idle: () => Promise<void> }}
  */
-export function startMetaWebhookWorker({ db, io, logger, config, pollIntervalMs = 1000 }) {
+export function startMetaWebhookWorker({ db, io, logger, config, pollIntervalMs = 500 }) {
   let active = false;
   let stopped = false;
   let wakeAgain = false;

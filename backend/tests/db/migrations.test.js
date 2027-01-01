@@ -8,6 +8,8 @@ import { createTestPool, resetTestDatabase } from './testDatabase.js';
 const FOUNDATION_TABLES = [
   'abandoned_cart_reminders',
   'ai_autopilot_runs',
+  'ai_conversation_memory',
+  'ai_handoff_requests',
   'ai_knowledge',
   'ai_quota_days',
   'ai_settings',
@@ -165,7 +167,7 @@ describe('repository migrations on a fresh database', () => {
 
   it('are safe to re-run: nothing is applied twice', async () => {
     const rerun = await runMigrations(pool);
-    expect(rerun).toEqual({ applied: [], pending: [], alreadyApplied: 47 });
+    expect(rerun).toEqual({ applied: [], pending: [], alreadyApplied: 48 });
     const status = await runMigrations(pool, { dryRun: true });
     expect(status.pending).toEqual([]);
   });
@@ -173,9 +175,9 @@ describe('repository migrations on a fresh database', () => {
   it('serialize concurrent runs with the migration lock', async () => {
     await resetTestDatabase(pool);
     const [first, second] = await Promise.all([runMigrations(pool), runMigrations(pool)]);
-    expect(first.applied.length + second.applied.length).toBe(47);
+    expect(first.applied.length + second.applied.length).toBe(48);
     const [[{ count }]] = await pool.query('SELECT COUNT(*) AS count FROM schema_migrations');
-    expect(Number(count)).toBe(47);
+    expect(Number(count)).toBe(48);
   });
 
   it('create InnoDB utf8mb4 tables only', async () => {
@@ -198,9 +200,13 @@ describe('repository migrations on a fresh database', () => {
     expect(fks).toEqual([
       { name: 'fk_abandoned_cart_account', onDelete: 'CASCADE' },
       { name: 'fk_ai_autopilot_runs_conversation', onDelete: 'RESTRICT' },
+      { name: 'fk_ai_handoff_assigned_user', onDelete: 'SET NULL' },
+      { name: 'fk_ai_handoff_business', onDelete: 'CASCADE' },
+      { name: 'fk_ai_handoff_resolved_user', onDelete: 'SET NULL' },
       { name: 'fk_ai_knowledge_business', onDelete: 'RESTRICT' },
       { name: 'fk_ai_knowledge_channel', onDelete: 'RESTRICT' },
       { name: 'fk_ai_knowledge_created_by', onDelete: 'SET NULL' },
+      { name: 'fk_ai_memory_business', onDelete: 'CASCADE' },
       { name: 'fk_ai_quota_days_business', onDelete: 'RESTRICT' },
       { name: 'fk_ai_settings_business', onDelete: 'RESTRICT' },
       { name: 'fk_ai_settings_disclosure_user', onDelete: 'SET NULL' },
@@ -383,6 +389,10 @@ describe('repository migrations on a fresh database', () => {
       'abandoned_cart_reminders.uq_abandoned_cart_token',
       'ai_autopilot_runs.PRIMARY',
       'ai_autopilot_runs.uq_ai_autopilot_runs_trigger',
+      'ai_conversation_memory.PRIMARY',
+      'ai_conversation_memory.uq_ai_memory_scope',
+      'ai_handoff_requests.PRIMARY',
+      'ai_handoff_requests.uq_ai_handoff_open',
       'ai_knowledge.PRIMARY',
       'ai_knowledge.uq_ai_knowledge_business_id',
       'ai_quota_days.PRIMARY',

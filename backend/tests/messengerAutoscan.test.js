@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  AUTO_SCAN_INTERVAL_MS,
   runAutoScanBatch,
   WATCHED_SCAN_INTERVAL_MS,
 } from '../src/modules/messenger/messenger.autoscan.js';
@@ -149,10 +150,11 @@ describe('auto-scan worker batch', () => {
       syncChannelImpl,
     });
     const watchedCutoff = new Date(NOW - WATCHED_SCAN_INTERVAL_MS);
+    const normalCutoff = new Date(NOW - AUTO_SCAN_INTERVAL_MS);
     expect(result.scanned).toBe(1);
     expect(lists).toEqual([
       { scoped: true, params: [watchedCutoff, '201', 20] },
-      { scoped: false, params: [minutesAgo(1), 20] },
+      { scoped: false, params: [normalCutoff, 20] },
     ]);
     expect(claims).toEqual([['201', '21', watchedCutoff]]);
   });

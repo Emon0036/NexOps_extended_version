@@ -37,6 +37,17 @@ export const changePasswordBody = z.strictObject({
   newPassword: newPasswordSchema,
 });
 
+/** Only what changes is sent. A new email also needs the password (checked in the service). */
+export const profileBody = z
+  .strictObject({
+    name: nameSchema.optional(),
+    email: emailSchema.optional(),
+    currentPassword: presentedPasswordSchema.optional(),
+  })
+  .refine((body) => body.name !== undefined || body.email !== undefined, {
+    message: 'Nothing to change.',
+  });
+
 const linkToken = z.string().regex(/^[A-Za-z0-9_-]{43}$/, 'This link is incomplete.');
 export const forgotBody = z.strictObject({ email: emailSchema });
 export const resetBody = z.strictObject({ token: linkToken, password: newPasswordSchema });
