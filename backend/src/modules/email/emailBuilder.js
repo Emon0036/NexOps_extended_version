@@ -297,10 +297,12 @@ async function buildStaff({ db, config }, row) {
   } else if (template === 'reset')
     link = `${config.appOrigin}/reset-password#token=${await staff.issue(db, user.id, 'reset_password', first)}`;
   else if (template === 'password_changed') link = `${config.appOrigin}/forgot-password`;
-  else if (template !== 'welcome') return skip('UNKNOWN_EVENT');
+  else if (!['welcome', 'email_changed'].includes(template)) return skip('UNKNOWN_EVENT');
   const support = config.mail.supportEmail ?? null;
+  // The notice of a changed email goes to the old address, noted when the change happened.
+  const { to = user.email, newEmail } = row.payload ?? {};
   return {
-    message: { to: user.email, ...t.staffEmail(template, { name: user.name, link, support }) },
+    message: { to, ...t.staffEmail(template, { name: user.name, link, support, newEmail }) },
   };
 }
 

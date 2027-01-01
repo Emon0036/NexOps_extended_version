@@ -477,8 +477,8 @@ const platformMail = (support, parts) => {
   return mail(brand, { ...parts, footer });
 };
 
-export const STAFF_TEMPLATES = ['verify', 'reset', 'password_changed', 'welcome'];
-export function staffEmail(template, { name, link = null, support = null }) {
+export const STAFF_TEMPLATES = ['verify', 'reset', 'password_changed', 'email_changed', 'welcome'];
+export function staffEmail(template, { name, link = null, support = null, newEmail = null }) {
   const hi = `Hi ${name},`;
   const parts = {
     verify: {
@@ -525,6 +525,23 @@ export function staffEmail(template, { name, link = null, support = null }) {
           text: 'Reset your password now and check who can sign in to your business.',
         },
         { type: 'button', label: 'Reset password', url: link },
+      ],
+    },
+    email_changed: {
+      subject: 'Your NexOps AI email was changed',
+      heading: 'Your sign-in email was changed',
+      blocks: [
+        {
+          type: 'text',
+          text: `${hi} the email you use to sign in to NexOps AI was changed to ${newEmail}. This address no longer works for signing in.`,
+        },
+        {
+          type: 'callout',
+          title: 'Was this not you?',
+          text: support
+            ? `Write to ${support} straight away.`
+            : 'Contact your administrator straight away.',
+        },
       ],
     },
     welcome: {

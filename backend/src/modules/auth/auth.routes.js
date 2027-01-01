@@ -13,6 +13,7 @@ import {
   emptyBody,
   forgotBody,
   loginBody,
+  profileBody,
   registerBody,
   resetBody,
   verifyBody,
@@ -70,6 +71,12 @@ export function authRoutes({ db, config, mailer, logger }) {
     windowMs: FIFTEEN_MINUTES,
     limit: 5,
     keyGenerator: (req) => `password:${req.auth.userId}`,
+  });
+
+  const profileLimit = limiter({
+    windowMs: FIFTEEN_MINUTES,
+    limit: 10,
+    keyGenerator: (req) => `profile:${req.auth.userId}`,
   });
 
   const forgotIpLimit = limiter({ windowMs: FIFTEEN_MINUTES, limit: 10 });
@@ -203,6 +210,18 @@ export function authRoutes({ db, config, mailer, logger }) {
       access: 'authenticated',
       handler(req, res) {
         res.json({ user: req.auth.user });
+      },
+    },
+    {
+      method: 'patch',
+      path: '/auth/me',
+      access: 'authenticated',
+      limits: [profileLimit],
+      schemas: { body: profileBody },
+      async handler(req, res) {
+        res.json(
+          await service.updateProfile(deps, req.auth, req.valid.body, { requestId: req.id }),
+        );
       },
     },
     {

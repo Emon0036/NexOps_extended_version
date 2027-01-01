@@ -88,6 +88,32 @@ test('signing out ends the session; signing in again returns to the requested pa
   await expect(page.getByRole('heading', { level: 1, name: 'Orders' })).toBeVisible();
 });
 
+test('the account tab changes the name and the sign-in email', async ({ page }) => {
+  await registerViaApi(page.request, { name: 'Before Name', email: uniqueEmail('e2e.before') });
+  const { id } = await createBusinessViaApi(page.request, 'Profile Shop');
+  const next = uniqueEmail('e2e.after');
+  await page.goto(`/app/${id}/settings`);
+  await page.getByRole('tab', { name: 'Account' }).click();
+  await page.getByLabel('Full name').fill('After Name');
+  await page.getByLabel('Email', { exact: true }).fill(next);
+  await page.getByLabel('Your password').fill(E2E_PASSWORD);
+  for (const width of [375, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.screenshot({ path: `screenshots/account-edit/${width}.png` });
+  }
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByText('Email changed', { exact: true })).toBeVisible();
+  await expect(page.getByText('Email not confirmed')).toBeVisible();
+
+  await page.context().clearCookies();
+  await page.goto('/login');
+  await page.getByLabel('Email').fill(next);
+  await page.getByLabel('Password', { exact: true }).fill(E2E_PASSWORD);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Your businesses' })).toBeVisible();
+  await expect(page.getByText(next)).toBeVisible();
+});
+
 test('a wrong password gets the generic error and no session', async ({ page }) => {
   checkConsole = guardConsole(page, { allow401: ['/auth/login'] });
   const email = uniqueEmail('e2e.wrong');

@@ -259,6 +259,7 @@ describe('route registration policy', () => {
         'DELETE /businesses/:businessId/storefront/contact-messages/:messageId business inbox.manage',
         'GET /businesses/:businessId/storefront/newsletter business storefront.read',
         'GET /auth/me authenticated',
+        'PATCH /auth/me authenticated',
         'POST /auth/logout authenticated',
         'POST /auth/logout-all authenticated',
         'POST /auth/change-password authenticated',

@@ -30,13 +30,14 @@ business unless noted. A business you do not belong to answers 404.
 
 ## Team sign-in
 
-| Method and path               | Purpose                                                          |
-| ----------------------------- | ---------------------------------------------------------------- |
-| `POST /auth/password/forgot`  | Always 202, whether or not the account exists                    |
-| `POST /auth/password/reset`   | `{ token, password }`. Works once, 30 minutes; ends all sessions |
-| `POST /auth/email/verify`     | `{ token }`. Works once, 48 hours                                |
-| `GET /auth/email`             | Is my address confirmed, and can this server send email          |
-| `POST /auth/email/resend`     | New confirmation link                                            |
-| `POST /email-address/confirm` | Confirms a store's alert address                                 |
+| Method and path               | Purpose                                                                                                                            |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /auth/password/forgot`  | Always 202, whether or not the account exists                                                                                      |
+| `POST /auth/password/reset`   | `{ token, password }`. Works once, 30 minutes; ends all sessions                                                                   |
+| `POST /auth/email/verify`     | `{ token }`. Works once, 48 hours                                                                                                  |
+| `PATCH /auth/me`              | `{ name?, email?, currentPassword? }`. A new email needs the password and must be confirmed again; a confirmed old address is told |
+| `GET /auth/email`             | Is my address confirmed, and can this server send email                                                                            |
+| `POST /auth/email/resend`     | New confirmation link                                                                                                              |
+| `POST /email-address/confirm` | Confirms a store's alert address                                                                                                   |
 
 Common error codes: `PAYMENT_ALREADY_REVIEWED`, `INVALID_TOKEN`, `MAIL_UNAVAILABLE`.

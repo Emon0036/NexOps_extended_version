@@ -69,6 +69,11 @@ export function AuthProvider({ children }) {
     setState({ status: 'authenticated', user: data.user, endedBy: null });
   }, []);
 
+  const updateProfile = useCallback(async (input) => {
+    const data = await apiRequest('/auth/me', { method: 'PATCH', body: input });
+    setState({ status: 'authenticated', user: data.user, endedBy: null });
+  }, []);
+
   const value = useMemo(
     () => ({
       ...state,
@@ -77,8 +82,9 @@ export function AuthProvider({ children }) {
       logout: () => endSession('/auth/logout'),
       logoutAll: () => endSession('/auth/logout-all'),
       changePassword,
+      updateProfile,
     }),
-    [state, login, register, endSession, changePassword],
+    [state, login, register, endSession, changePassword, updateProfile],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

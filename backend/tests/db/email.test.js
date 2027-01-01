@@ -206,6 +206,32 @@ describe('staff accounts', () => {
     expect(alert.text).not.toMatch(/01811000222|BKX|House 12/);
   });
 
+  it('confirms a changed email again, ends old links and tells the old address', async () => {
+    const [first, second, third] = ['first', 'second', 'third'].map((n) => uniqueEmail(n));
+    const user = await browser(fresh());
+    const details = { name: 'Mover', email: first, password: STRONG_PASSWORD };
+    ok(await user.post(api('/auth/register'), details), 201);
+    const verifyMail = (to) =>
+      until(() => mailsTo(to).find((m) => m.subject.startsWith('Confirm your email')));
+    const oldToken = tokenIn(await verifyMail(first), 'verify-email');
+    const move = (email) =>
+      user.patch(api('/auth/me'), { email, currentPassword: STRONG_PASSWORD });
+
+    ok(await move(second));
+    expect((await user.post(api('/auth/email/verify'), { token: oldToken })).status).toBe(400);
+    const token = tokenIn(await verifyMail(second), 'verify-email');
+    ok(await user.post(api('/auth/email/verify'), { token }), 204);
+    expect(ok(await user.get(api('/auth/email'))).confirmed).toBe(true);
+    // The first address was never confirmed, so it may be a stranger's: nothing is sent there.
+    expect(mailsTo(first).map((m) => m.subject)).toEqual(['Confirm your email for NexOps AI']);
+
+    ok(await move(third));
+    expect(ok(await user.get(api('/auth/email'))).confirmed).toBe(false);
+    const notice = await until(() => mailsTo(second).find((m) => /was changed/.test(m.subject)));
+    expect(notice.text).toContain(third);
+    await verifyMail(third);
+  });
+
   it('resets a password once, signs out every device, and never says who has an account', async () => {
     const email = uniqueEmail('forgetful');
     const visitor = await browser(fresh());

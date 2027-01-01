@@ -39,6 +39,19 @@ export async function updatePasswordHash(db, userId, passwordHash) {
   await db.execute('UPDATE users SET password_hash = ? WHERE id = ?', [passwordHash, userId]);
 }
 
+/** @param {Db} db */
+export async function updateName(db, userId, name) {
+  await db.execute('UPDATE users SET name = ? WHERE id = ?', [name, userId]);
+}
+
+/** A new address starts unconfirmed. @param {Db} db */
+export async function updateEmail(db, userId, email) {
+  await db.execute('UPDATE users SET email = ?, email_verified_at = NULL WHERE id = ?', [
+    email,
+    userId,
+  ]);
+}
+
 /** Returns false when the address was confirmed before. @param {Db} db */
 export async function markEmailVerified(db, userId) {
   const [result] = await db.execute(

@@ -3,6 +3,7 @@ import { AppError } from '../../shared/errors.js';
 import { hashPassword, verifyPassword } from '../../shared/security/passwords.js';
 import { hashToken, randomToken, signAccessToken } from '../../shared/security/tokens.js';
 import { insertAuditLog } from '../audit/audit.repository.js';
+import { retireAll } from '../email/staffTokens.js';
 import { dispatch } from '../operations/notifications.service.js';
 import * as repo from './auth.repository.js';
 import { queueUserEmail } from './recovery.service.js';
@@ -249,6 +250,68 @@ export async function logoutAll({ db }, { userId }, context) {
   });
 }
 
+const wrongPassword = (message = 'Current password is incorrect.') =>
+  new AppError(400, 'INVALID_CURRENT_PASSWORD', message, {
+    issues: [{ location: 'body', path: 'currentPassword', message }],
+  });
+
+/**
+ * Changes the user's own name, email or both. The email is the sign-in name and where password
+ * resets go, so a new one needs the current password, starts unconfirmed, and ends the links sent
+ * to the old address. A confirmed old address is told about the change.
+ * @param {{ userId: string }} subject
+ * @param {{ name?: string, email?: string, currentPassword?: string }} input
+ * @param {{ requestId: string }} context
+ */
+export async function updateProfile(deps, { userId }, input, context) {
+  const { db, auth } = deps;
+  const before = await repo.findUserById(db, userId);
+  const newEmail = input.email !== undefined && input.email !== before.email ? input.email : null;
+  if (newEmail) {
+    if (!input.currentPassword) throw wrongPassword('Enter your password to change the email.');
+    if (!(await verifyPassword(input.currentPassword, before.password_hash, auth.bcryptCost)))
+      throw wrongPassword();
+  }
+  const audit = (conn, action) =>
+    insertAuditLog(conn, {
+      action,
+      resourceType: 'user',
+      resourceId: userId,
+      actorUserId: userId,
+      requestId: context.requestId,
+    });
+  try {
+    const { user, emailIds } = await withTransaction(db, async (conn) => {
+      const current = await repo.findUserById(conn, userId, { forUpdate: true });
+      const emailIds = [];
+      if (input.name !== undefined && input.name !== current.name) {
+        await repo.updateName(conn, userId, input.name);
+        await audit(conn, 'user.name_changed');
+      }
+      if (newEmail && newEmail !== current.email) {
+        const wasConfirmed = await repo.isEmailVerified(conn, userId);
+        await repo.updateEmail(conn, userId, newEmail);
+        await retireAll(conn, userId, ['verify_email', 'reset_password']);
+        await audit(conn, 'user.email_changed');
+        if (wasConfirmed)
+          emailIds.push(
+            await queueUserEmail(conn, userId, 'email_changed', { to: current.email, newEmail }),
+          );
+        emailIds.push(await queueUserEmail(conn, userId, 'verify'));
+      }
+      return { user: await repo.findUserById(conn, userId), emailIds };
+    });
+    for (const id of emailIds) void dispatch(deps, id);
+    return { user: publicUser(user) };
+  } catch (error) {
+    if (error?.code !== 'ER_DUP_ENTRY') throw error;
+    const message = 'An account with this email already exists.';
+    throw new AppError(409, 'EMAIL_TAKEN', message, {
+      issues: [{ location: 'body', path: 'email', message }],
+    });
+  }
+}
+
 /**
  * Changes the password after checking the current one, revokes every session (all devices),
  * then starts one new session for this browser.
@@ -261,13 +324,7 @@ export async function changePassword(deps, { userId }, input, context) {
   const { db, auth } = deps;
   const user = await repo.findUserById(db, userId);
   const ok = await verifyPassword(input.currentPassword, user?.password_hash, auth.bcryptCost);
-  if (!user || !ok) {
-    throw new AppError(400, 'INVALID_CURRENT_PASSWORD', 'Current password is incorrect.', {
-      issues: [
-        { location: 'body', path: 'currentPassword', message: 'Current password is incorrect.' },
-      ],
-    });
-  }
+  if (!user || !ok) throw wrongPassword();
   if (input.currentPassword === input.newPassword) {
     throw new AppError(400, 'VALIDATION_FAILED', 'Some fields are invalid.', {
       issues: [

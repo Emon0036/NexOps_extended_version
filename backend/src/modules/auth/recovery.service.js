@@ -17,8 +17,8 @@ const invalidLink = () =>
   new AppError(400, 'INVALID_TOKEN', 'This link is invalid or has expired. Request a new one.');
 
 /** Queues an email to a user inside the caller's transaction; `dispatch` sends it. */
-export const queueUserEmail = (conn, userId, template) =>
-  enqueueEmail(conn, { subjectId: userId, eventKey: `staff:${template}` });
+export const queueUserEmail = (conn, userId, template, payload = null) =>
+  enqueueEmail(conn, { subjectId: userId, eventKey: `staff:${template}`, payload });
 
 const audit = (conn, userId, action, requestId, metadata) =>
   insertAuditLog(conn, {

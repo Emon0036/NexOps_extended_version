@@ -201,6 +201,76 @@ describe('signing out', () => {
   });
 });
 
+describe('name and email (Settings → Account)', () => {
+  async function openAccountTab(user) {
+    renderRoute('/app/101/settings');
+    await user.click(await screen.findByRole('tab', { name: 'Account' }));
+  }
+
+  it('saves a new name without asking for the password', async () => {
+    const api = mockApi({
+      routes: { 'PATCH /auth/me': ({ body }) => [200, { user: { ...TEST_USER, ...body } }] },
+    });
+    const user = userEvent.setup();
+    await openAccountTab(user);
+    const save = screen.getByRole('button', { name: 'Save changes' });
+    expect(save).toBeDisabled();
+    await user.clear(screen.getByLabelText('Full name'));
+    await user.type(screen.getByLabelText('Full name'), 'Karim Uddin');
+    expect(screen.queryByLabelText('Your password')).not.toBeInTheDocument();
+    await user.click(save);
+    expect(await screen.findByText('Name changed')).toBeInTheDocument();
+    expect(api.calls.find((c) => c.method === 'PATCH').body).toEqual({ name: 'Karim Uddin' });
+    expect(save).toBeDisabled();
+  });
+
+  it('asks for the password before changing the email, and shows a taken address', async () => {
+    let taken = true;
+    const message = 'An account with this email already exists.';
+    const api = mockApi({
+      routes: {
+        'PATCH /auth/me': ({ body }) =>
+          taken
+            ? [
+                409,
+                {
+                  error: {
+                    code: 'EMAIL_TAKEN',
+                    message,
+                    details: { issues: [{ path: 'email', message }] },
+                  },
+                },
+              ]
+            : [200, { user: { ...TEST_USER, email: body.email } }],
+      },
+    });
+    const user = userEvent.setup();
+    await openAccountTab(user);
+    const email = screen.getByLabelText('Email');
+    await user.clear(email);
+    await user.type(email, 'new@example.test');
+    const save = screen.getByRole('button', { name: 'Save changes' });
+    await user.click(save);
+    expect(screen.getByText('Enter your password to change the email.')).toBeInTheDocument();
+    expect(api.calls.some((c) => c.method === 'PATCH')).toBe(false);
+
+    await user.type(screen.getByLabelText('Your password'), PASSWORD);
+    await user.click(save);
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(email).toHaveAttribute('aria-invalid', 'true');
+
+    taken = false;
+    await user.type(screen.getByLabelText('Your password'), PASSWORD);
+    await user.click(save);
+    expect(await screen.findByText('Email changed')).toBeInTheDocument();
+    expect(api.calls.findLast((c) => c.method === 'PATCH').body).toEqual({
+      email: 'new@example.test',
+      currentPassword: PASSWORD,
+    });
+    expect(screen.queryByLabelText('Your password')).not.toBeInTheDocument();
+  });
+});
+
 describe('change password (Settings → Account)', () => {
   async function openAccountTab(user) {
     renderRoute('/app/101/settings');
