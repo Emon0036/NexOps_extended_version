@@ -9,6 +9,7 @@ import {
   createBusinessViaApi,
   fillShipping,
   guardConsole,
+  mailSubject,
   registerViaApi,
   uniqueEmail,
   waitForApiBudget,
@@ -45,8 +46,7 @@ async function mailTo(address, subject) {
       async () => {
         for (const file of await readdir(E2E_MAIL_DIR).catch(() => [])) {
           const raw = await readFile(join(E2E_MAIL_DIR, file), 'utf8');
-          const encoded = /Subject: =\?UTF-8\?B\?([^?]+)\?=/.exec(raw)?.[1] ?? '';
-          const title = Buffer.from(encoded, 'base64').toString('utf8');
+          const title = mailSubject(raw);
           if (raw.includes(`\r\nTo: ${address}\r\n`) && subject.test(title)) found = raw;
         }
         return Boolean(found);
@@ -114,6 +114,16 @@ test('demo payment, owner verification, emails, tracking, contact and password r
   await capture(page, 'owner-payments');
   await page.getByRole('tab', { name: 'Email notifications' }).click();
   await expect(page.locator('iframe[title^="Email preview"]')).toBeVisible();
+  // The owner writes their own confirmation; the shopper gets it further down.
+  await page.getByLabel('Email', { exact: true }).selectOption('confirmed');
+  await page.getByLabel('Heading').fill('Thank you from Elora, {name}');
+  await page.getByRole('button', { name: 'Save email text' }).click();
+  await expect(page.getByText('Email text saved')).toBeVisible();
+  await expect(
+    page
+      .frameLocator('iframe[title^="Email preview"]')
+      .getByRole('heading', { name: 'Thank you from Elora, Nusrat Jahan' }),
+  ).toBeVisible();
   await capture(page, 'owner-email');
 
   // The shopper: a separate, signed-out browser on a phone.
@@ -172,6 +182,7 @@ test('demo payment, owner verification, emails, tracking, contact and password r
 
   // The confirmation email opens the order without an account.
   const confirmation = await mailTo(buyerEmail, /Your order has been confirmed/);
+  expect(confirmation).toContain('Thank you from Elora, Nusrat Jahan');
   await shop.goto(linkIn(confirmation, 'orders/track#'));
   await expect(shop.getByText(orderNumber)).toBeVisible();
   await expect(shop.getByText(/Payment verified/i).first()).toBeVisible();

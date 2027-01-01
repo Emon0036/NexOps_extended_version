@@ -92,6 +92,47 @@ describe('Gmail MIME & Base64URL builder', () => {
   });
 });
 
+describe('Gmail headers and errors', () => {
+  it('folds a long Bangla subject into words that mail programs accept', () => {
+    const subject = 'আপনার অর্ডার নিশ্চিত হয়েছে এবং শীঘ্রই পাঠানো হবে – #NX-1001';
+    const raw = buildGmailRawMessage({ to: 'a@example.com', subject, text: 'x' }, GMAIL_MAIL);
+    const mime = Buffer.from(raw, 'base64url').toString('utf8');
+    const header = /Subject: ([\s\S]*?)\r\n(?! )/.exec(mime)[1];
+    const words = header.split('\r\n ');
+    expect(words.length).toBeGreaterThan(1);
+    for (const word of words) expect(word.length).toBeLessThanOrEqual(75);
+    const decode = (w) => Buffer.from(w.slice(10, -2), 'base64').toString('utf8');
+    expect(words.map(decode).join('')).toBe(subject);
+  });
+
+  const failWith = (status, body) =>
+    createMailer(GMAIL_MAIL, null, {
+      fetch: async (url) =>
+        String(url).includes('oauth2')
+          ? jsonRes(200, { access_token: 'tok', expires_in: 3600 })
+          : jsonRes(status, body),
+    })
+      .send({ to: 'a@example.com', subject: 'Hi', text: 'Hi' })
+      .catch((error) => error);
+
+  it('waits as long as Gmail says when the sending limit is reached', async () => {
+    const until = new Date(Date.now() + 5 * 3600_000).toISOString();
+    const error = await failWith(429, {
+      error: {
+        message: `User-rate limit exceeded.  Retry after ${until}`,
+        errors: [{ reason: 'rateLimitExceeded' }],
+      },
+    });
+    expect(error).toMatchObject({ code: 'MAIL_RATE_LIMITED', retryable: true });
+    expect(error.retryAfter).toBeGreaterThan(4.9 * 3600);
+  });
+
+  it('tells a switched-off Gmail API apart from an expired token', async () => {
+    const error = await failWith(403, { error: { errors: [{ reason: 'accessNotConfigured' }] } });
+    expect(error).toMatchObject({ code: 'GMAIL_API_DISABLED', retryable: true });
+  });
+});
+
 describe('Gmail OAuth 2.0 transport', () => {
   it('caches access tokens, renews on expiry, and retries once on 401', async () => {
     let clock = 1_000_000;

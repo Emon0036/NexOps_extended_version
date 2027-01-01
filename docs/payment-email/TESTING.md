@@ -5,7 +5,7 @@ keep email in memory or in local files.
 
 | Command                              | Covers                                                        |
 | ------------------------------------ | ------------------------------------------------------------- |
-| `npm test`                           | Rules, templates, the Resend connection (simulated), screens  |
+| `npm test`                           | Rules, templates, the Gmail connection (simulated), screens   |
 | `npm run test:db`                    | Payments, email queue, sign-in links, contact form, migration |
 | `npx playwright test payments-email` | The whole story in a browser, with a demo payment             |
 | `npm run mail:preview`               | Writes every email, in English and Bangla, to look at         |
@@ -21,7 +21,7 @@ one met the limit of 10 sign-ups an hour. They were updated where needed and pas
 
 **Failed:** none open.
 
-**Blocked, needs your accounts:** real delivery through Resend, how the emails look in Gmail and
+**Blocked, needs your accounts:** real delivery through Gmail, how the emails look in Gmail and
 Outlook, and the migration on the live database.
 
 ## Try it yourself

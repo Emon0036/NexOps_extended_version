@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
+  queueDailySummaries,
   queueStockDigests,
   sendDueNotifications,
 } from '../../src/modules/operations/notifications.service.js';
@@ -431,6 +432,73 @@ describe('store email settings', () => {
     ])
       expect(res.status).toBe(404);
     expect(JSON.stringify(await settings())).not.toMatch(/api.?key|no-reply@/i);
+  });
+
+  it('uses the owner’s sender name, reply address and words, and can go back', async () => {
+    const put = (body) => owner.put(biz('/email-settings/texts'), body);
+    const text = { template: 'confirmed', language: 'en', heading: null, message: null };
+    await saveChoices({}, { senderName: 'Rose Corner', replyTo: 'orders@rose.test' });
+    const saved = ok(await put({ ...text, subject: 'Yay {number}', message: 'Dear {name},\nbye' }));
+    expect(saved).toMatchObject({ senderName: 'Rose Corner', replyTo: 'orders@rose.test' });
+    expect(saved.texts.find((x) => x.code === 'confirmed').own).toEqual({
+      en: { subject: 'Yay {number}', message: 'Dear {name},\nbye' },
+    });
+    const o = await order({ wallet: false });
+    ok(await owner.patch(biz(`/orders/${o.id}/status`), { status: 'confirmed' }));
+    await send();
+    const mail = mailsTo(o.email).at(-1);
+    expect(mail).toMatchObject({
+      subject: `Yay ${o.number}`,
+      fromName: 'Rose Corner',
+      replyTo: 'orders@rose.test',
+    });
+    expect(mail.text).toContain('Dear Nusrat Jahan,\nbye');
+    expect(mail.attachments[0].filename).toBe(`Invoice-${o.number}.pdf`);
+    expect(mail.attachments[0].content.subarray(0, 5).toString()).toBe('%PDF-');
+
+    for (const bad of [
+      { ...text, subject: 'Hi {phone}' },
+      { ...text, subject: 'Hi\r\nBcc: b@example.test' },
+      { ...text, template: 'enquiry', subject: 'Hi {name}' },
+      { ...text, template: 'owner_stock', subject: 'Hi' },
+    ])
+      expect((await put(bad)).status).toBe(400);
+    const now = await settings();
+    const badName = await owner.put(biz('/email-settings'), {
+      language: 'en',
+      footerNote: null,
+      choices: now.choices,
+      senderName: 'Bank <boss@bank.test>',
+    });
+    expect(badName.status).toBe(400);
+    const stranger = await browser(fresh());
+    expect((await stranger.put(biz('/email-settings/texts'), text)).status).toBe(401);
+
+    const back = ok(await put({ ...text, subject: null }));
+    expect(back.texts.find((x) => x.code === 'confirmed').own).toEqual({});
+    await saveChoices({});
+  });
+
+  it('sends one summary of yesterday, in the morning, and only after a day with activity', async () => {
+    const o = await order({ wallet: false });
+    const at = (hour) => {
+      const dhaka = new Date(Date.now() + 6 * 3600_000).toISOString().slice(0, 10);
+      return new Date(Date.parse(`${dhaka}T${hour}:00:00+06:00`) + 24 * 3600_000);
+    };
+    await send();
+    mailer.messages.length = 0;
+    expect(await queueDailySummaries(pool, at('07'))).toBe(0);
+    expect(await queueDailySummaries(pool, at('09'))).toBe(1);
+    expect(await queueDailySummaries(pool, at('20'))).toBe(0);
+    await send();
+    const [mail, ...more] = mailsTo(ownerEmail);
+    expect(more).toEqual([]);
+    expect(mail.subject).toMatch(/^Mail Shop on .*: \d+ orders, ৳/);
+    expect(mail.text).toContain('Rose <b>Oud</b>');
+    expect(mail.text).not.toContain('Nusrat');
+    expect(o.number).toBeTruthy();
+    const later = new Date(at('09').getTime() + 24 * 3600_000);
+    expect(await queueDailySummaries(pool, later)).toBe(0);
   });
 
   it('sends alerts to a new address only after that address agrees', async () => {

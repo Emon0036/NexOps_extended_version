@@ -5,7 +5,9 @@ import { renderEmail } from './layout.js';
  * and return `{ subject, html, text }`, so the preview tool and the tests need no database.
  *
  * @typedef {{ name: string, accent: string, logo?: string | null, email?: string | null,
- *   phone?: string | null, footerNote?: string | null, lang: 'en' | 'bn' }} Brand
+ *   phone?: string | null, footerNote?: string | null, lang: 'en' | 'bn',
+ *   texts?: Record<string, Record<string, { subject?: string, heading?: string, message?: string }>> }} Brand
+ *   `texts` holds the owner's own words, by template and language.
  */
 
 const PLATFORM = { name: 'NexOps AI', accent: '#1f4d3f', lang: 'en' };
@@ -28,6 +30,18 @@ export const emailDate = (date, lang) =>
     dateStyle: 'long',
     timeZone: 'Asia/Dhaka',
   }).format(new Date(date));
+
+/** A template's subject, heading and main message, with the owner's own words where there are any. */
+function worded(brand, template, copy) {
+  const own = brand.texts?.[template]?.[brand.lang] ?? {};
+  const use = (mine, builtIn) => (mine ? [mine, mine] : builtIn);
+  return {
+    ...copy,
+    subject: use(own.subject, copy.subject),
+    heading: use(own.heading, copy.heading),
+    message: use(own.message, copy.lead ?? copy.body),
+  };
+}
 
 function storeFooter(brand) {
   const contact = [brand.email, brand.phone].filter(Boolean).join(' · ');
@@ -228,7 +242,7 @@ export function orderTemplate(eventKey, { pickup }) {
  * @param {object} order  Facts about the order; see emailData.orderFacts.
  */
 export function orderEmail(template, brand, order) {
-  const copy = ORDER[template];
+  const copy = worded(brand, template, ORDER[template]);
   const { lang } = brand;
   const money = (amount) => emailMoney(amount, order.currency, lang);
   const values = {
@@ -288,8 +302,10 @@ export function orderEmail(template, brand, order) {
   };
 
   const canResend = template === 'payment_rejected' && wallet?.canResubmit;
+  // The order page behind the button has the review form once the order is delivered.
+  const canReview = ['delivered', 'collected'].includes(template);
   const blocks = [
-    { type: 'text', text: say(copy.lead) },
+    { type: 'text', text: say(copy.message) },
     order.demo && {
       type: 'callout',
       title: say(['Demo payment', 'ডেমো পেমেন্ট']),
@@ -324,20 +340,30 @@ export function orderEmail(template, brand, order) {
     },
     { type: 'facts', rows: facts },
     table,
+    canReview &&
+      order.link && {
+        type: 'text',
+        text: say([
+          'Tell other shoppers what you think: rate each item from 1 to 5 stars and write a few words.',
+          'অন্য ক্রেতাদের আপনার মতামত জানান: প্রতিটি পণ্যে ১ থেকে ৫ স্টার দিন এবং কয়েকটি কথা লিখুন।',
+        ]),
+      },
     order.link && {
       type: 'button',
       label: canResend
         ? say(['Send payment details again', 'আবার পেমেন্টের তথ্য দিন'])
-        : template === 'confirmed' || template === 'shipped'
-          ? say(['Track order', 'অর্ডার ট্র্যাক করুন'])
-          : say(['See your order', 'আপনার অর্ডার দেখুন']),
+        : canReview
+          ? say(['Review your items', 'পণ্যের রিভিউ দিন'])
+          : template === 'confirmed' || template === 'shipped'
+            ? say(['Track order', 'অর্ডার ট্র্যাক করুন'])
+            : say(['See your order', 'আপনার অর্ডার দেখুন']),
       url: order.link,
     },
   ];
   return mail(brand, {
     subject: say(copy.subject),
     heading: say(copy.heading),
-    preheader: say(copy.lead),
+    preheader: say(copy.message),
     blocks,
   });
 }
@@ -421,7 +447,7 @@ const ACCOUNT = {
 export const ACCOUNT_TEMPLATES = Object.keys(ACCOUNT);
 
 export function accountEmail(template, brand, { link = null, newEmail = null } = {}) {
-  const copy = ACCOUNT[template];
+  const copy = worded(brand, template, ACCOUNT[template]);
   const say = (pair) => pick(brand.lang, pair, { store: brand.name, newEmail });
   return mail(
     { ...brand, manage: null },
@@ -429,7 +455,7 @@ export function accountEmail(template, brand, { link = null, newEmail = null } =
       subject: say(copy.subject),
       heading: say(copy.heading),
       blocks: [
-        { type: 'text', text: say(copy.body) },
+        { type: 'text', text: say(copy.message) },
         copy.button && { type: 'button', label: say(copy.button), url: link },
         copy.note && { type: 'muted', text: say(copy.note) },
       ],
@@ -532,23 +558,27 @@ export const inviteEmail = ({ business, inviter, role, link, support }) =>
 
 // --- Contact form --------------------------------------------------------------------------------
 
+const ENQUIRY = {
+  subject: ['{store} received your message', '{store} আপনার বার্তা পেয়েছে'],
+  heading: ['We received your message', 'আপনার বার্তা পেয়েছি'],
+  body: [
+    'Thank you for writing. The {store} team will answer by email.',
+    'লেখার জন্য ধন্যবাদ। {store} ইমেইলে উত্তর দেবে।',
+  ],
+};
+
 /**
  * A receipt for the contact form. Anyone can type any address there, so it repeats nothing the
  * visitor wrote: otherwise the form could be used to send text of their choice to strangers.
  */
 export const enquiryAck = (brand) => {
+  const copy = worded(brand, 'enquiry', ENQUIRY);
   const say = (pair) => pick(brand.lang, pair, { store: brand.name });
   return mail(brand, {
-    subject: say(['{store} received your message', '{store} আপনার বার্তা পেয়েছে']),
-    heading: say(['We received your message', 'আপনার বার্তা পেয়েছি']),
+    subject: say(copy.subject),
+    heading: say(copy.heading),
     blocks: [
-      {
-        type: 'text',
-        text: say([
-          'Thank you for writing. The {store} team will answer by email.',
-          'লেখার জন্য ধন্যবাদ। {store} ইমেইলে উত্তর দেবে।',
-        ]),
-      },
+      { type: 'text', text: say(copy.message) },
       {
         type: 'muted',
         text: say([
@@ -574,6 +604,79 @@ export const enquiryReply = (brand, { name, subject, reply, message }) => {
     ],
   });
 };
+
+// --- Newsletter ----------------------------------------------------------------------------------
+
+const NEWSLETTER = {
+  subject: ['Confirm your subscription to {store}', '{store}: সাবস্ক্রিপশন নিশ্চিত করুন'],
+  heading: ['Confirm your subscription', 'আপনার সাবস্ক্রিপশন নিশ্চিত করুন'],
+  body: [
+    'Confirm that you want news and offers from {store}.',
+    '{store} থেকে খবর ও অফার পেতে চান কিনা নিশ্চিত করুন।',
+  ],
+};
+
+/** Double opt-in: nobody is on the list until the button is used. */
+export const newsletterConfirm = (brand, { link, unsubscribe }) => {
+  const copy = worded(brand, 'newsletter', NEWSLETTER);
+  const say = (pair) => pick(brand.lang, pair, { store: brand.name, unsubscribe });
+  return mail(brand, {
+    subject: say(copy.subject),
+    heading: say(copy.heading),
+    blocks: [
+      { type: 'text', text: say(copy.message) },
+      { type: 'button', label: say(['Confirm subscription', 'নিশ্চিত করুন']), url: link },
+      {
+        type: 'muted',
+        text: say([
+          'The link works once and expires in 48 hours. If you did not ask for this, ignore this email, or remove your address here: {unsubscribe}',
+          'লিংকটি একবার কাজ করবে এবং ৪৮ ঘণ্টা পর মেয়াদ শেষ হবে। আপনি না চাইলে ইমেইলটি উপেক্ষা করুন, অথবা এখানে আপনার ঠিকানা মুছুন: {unsubscribe}',
+        ]),
+      },
+    ],
+  });
+};
+
+// --- Words an owner may change -------------------------------------------------------------------
+
+const ORDER_FIELDS = ['name', 'number', 'store'];
+/**
+ * Customer emails whose subject, heading and message the owner can rewrite, and the `{fields}` each
+ * may use. Order facts, links, payment warnings and expiry notes stay fixed. Emails that go to an
+ * address anyone can type offer no field holding a visitor's own words.
+ */
+export const EDITABLE = Object.freeze({
+  received: { name: 'Order received', fields: ORDER_FIELDS, copy: ORDER.received },
+  confirmed: { name: 'Order confirmed', fields: ORDER_FIELDS, copy: ORDER.confirmed },
+  payment_rejected: {
+    name: 'Payment rejected',
+    fields: ORDER_FIELDS,
+    copy: ORDER.payment_rejected,
+  },
+  processing: { name: 'Order packed', fields: ORDER_FIELDS, copy: ORDER.processing },
+  shipped: { name: 'Order shipped', fields: ORDER_FIELDS, copy: ORDER.shipped },
+  ready: { name: 'Ready to collect', fields: ORDER_FIELDS, copy: ORDER.ready },
+  delivered: { name: 'Order delivered', fields: ORDER_FIELDS, copy: ORDER.delivered },
+  collected: { name: 'Order collected', fields: ORDER_FIELDS, copy: ORDER.collected },
+  cancelled: { name: 'Order cancelled', fields: ORDER_FIELDS, copy: ORDER.cancelled },
+  returned: { name: 'Return received', fields: ORDER_FIELDS, copy: ORDER.returned },
+  refund: { name: 'Refund recorded', fields: [...ORDER_FIELDS, 'amount'], copy: ORDER.refund },
+  verify: { name: 'Confirm email', fields: ['store'], copy: ACCOUNT.verify },
+  reset: { name: 'Password reset', fields: ['store'], copy: ACCOUNT.reset },
+  enquiry: { name: 'Message received', fields: ['store'], copy: ENQUIRY },
+  newsletter: { name: 'Newsletter confirmation', fields: ['store'], copy: NEWSLETTER },
+});
+
+/** The built-in words of one editable email, with their `{fields}` still in place. */
+export function builtInText(template, lang) {
+  const { copy } = EDITABLE[template];
+  const at = lang === 'bn' ? 1 : 0;
+  return {
+    subject: copy.subject[at],
+    heading: copy.heading[at],
+    message: (copy.lead ?? copy.body)[at],
+  };
+}
 
 // --- The store's own people ----------------------------------------------------------------------
 
@@ -668,6 +771,40 @@ export const ownerStock = (brand, { out, low, link }) =>
         text: low.map((p) => `${p.name} (${p.sku}): ${p.stock} left`).join('\n'),
       },
       { type: 'button', label: 'Open inventory', url: link },
+    ],
+  });
+
+export const ownerDaily = (brand, day) =>
+  ownerMail(brand, {
+    subject: `${brand.name} on ${emailDate(day.date, 'en')}: ${day.orders} ${day.orders === 1 ? 'order' : 'orders'}, ${emailMoney(day.sales, day.currency, 'en')}`,
+    heading: 'Your daily summary',
+    blocks: [
+      {
+        type: 'facts',
+        rows: [
+          ['Day', emailDate(day.date, 'en')],
+          ['New orders', String(day.orders)],
+          ['Sales', emailMoney(day.sales, day.currency, 'en')],
+          ['Of that, paid', emailMoney(day.paid, day.currency, 'en')],
+          ['Cancelled or returned', String(day.lost)],
+          ['Customer messages', String(day.messages)],
+        ],
+      },
+      day.best.length > 0 && {
+        type: 'callout',
+        title: 'Best sellers',
+        text: day.best.map((p) => `${p.name}: ${p.quantity} sold`).join('\n'),
+      },
+      {
+        type: 'callout',
+        title: 'Waiting for you now',
+        text: [
+          `Orders to confirm: ${day.toConfirm}`,
+          `Payments to check: ${day.toCheck}`,
+          `Products low or out of stock: ${day.lowStock}`,
+        ].join('\n'),
+      },
+      { type: 'button', label: 'Open dashboard', url: day.link },
     ],
   });
 

@@ -8,7 +8,7 @@
 
 ## Go back to the earlier version
 
-**First set `MAIL_TRANSPORT=disabled` in Render.** The earlier version does not know `resend` and
+**First set `MAIL_TRANSPORT=disabled` in Render.** The earlier version does not know `gmail` and
 refuses to start with it. Then use Render › Events › **Rollback**.
 
 Leave the new tables in place: the earlier version does not read

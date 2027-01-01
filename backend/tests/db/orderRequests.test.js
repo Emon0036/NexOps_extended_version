@@ -253,6 +253,36 @@ const receive = (id, requestId, payload = { restock: true }, by = staff.owner) =
   by.post(ordersPath(id, `/requests/${requestId}/received`), payload);
 const wantsCancel = { kind: 'cancel', reason: 'changed_mind', note: 'Bought twice' };
 
+describe('reviews from the account', () => {
+  it('takes one review of each item, only from the buyer and only after delivery', async () => {
+    const b = await buyer([line('linen-shirt')]);
+    const path = acct(`/orders/${b.number}/reviews`);
+    const review = { itemId: '1', rating: 5, name: 'Nusrat', body: 'Soft linen, true to size.' };
+    expect(ok(await b.client.get(path))).toEqual({ delivered: false, items: [] });
+    fail(await b.client.post(path, review), 409, 'NOT_DELIVERED');
+
+    await deliver(b.id);
+    const [item] = ok(await b.client.get(path)).items;
+    expect(item).toMatchObject({ name: 'Linen Shirt', reviewed: false });
+    review.itemId = item.itemId;
+
+    const { client: stranger } = await shopper();
+    fail(await stranger.get(path), 404);
+    fail(await stranger.post(path, review), 404);
+    fail(await (await browser(app)).post(path, review), 401);
+    fail(await b.client.post(path, { ...review, rating: 0 }), 400);
+    fail(await b.client.post(path, { ...review, itemId: '999999' }), 404);
+
+    ok(await b.client.post(path, review), 202);
+    fail(await b.client.post(path, review), 409, 'ALREADY_REVIEWED');
+    expect(ok(await b.client.get(path)).items[0].reviewed).toBe(true);
+    const { reviews } = ok(
+      await staff.owner.get(admin(biz.noksha, '/storefront/reviews?status=pending')),
+    );
+    expect(reviews[0]).toMatchObject({ rating: 5, product: 'Linen Shirt', status: 'pending' });
+  });
+});
+
 describe('cancellation requests', () => {
   it('changes nothing until the store answers, then cancels and restocks once', async () => {
     const start = await stockOf(sku.shirt);

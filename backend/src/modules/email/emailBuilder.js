@@ -1,6 +1,7 @@
 import { renderInvoicePdf } from '../../shared/pdf.js';
 import { hashToken, randomToken } from '../../shared/security/tokens.js';
 import { sentToGuest } from '../operations/notifications.repository.js';
+import { bounds, eligibleOrder, paidOrder, receivedAmount } from '../operations/reportRange.js';
 import * as accounts from '../storeAccounts/accounts.repository.js';
 import { TOKEN_TTL_MS } from '../storeAccounts/tokenTtl.js';
 import { loadOrder, loadStore, newOrderLink, orderFacts, ownerAddress } from './emailData.js';
@@ -20,7 +21,7 @@ const skip = (reason) => ({ skip: reason });
 const fromStore = (store, to, content) => ({
   message: {
     to,
-    fromName: store.brand.name,
+    fromName: store.senderName,
     ...(store.brand.email ? { replyTo: store.brand.email } : {}),
     ...content,
   },
@@ -131,11 +132,64 @@ async function buildOrder({ db, config }, row, store) {
   return built;
 }
 
+/** One day of the store in numbers, by the same rules as the dashboard's reports. */
+async function dayFacts(db, config, store, date) {
+  const range = [store.id, ...bounds({ from: date, to: date })];
+  const [[[orders]], [[messages]], [best], [[now]]] = await Promise.all([
+    db.execute(
+      `SELECT COUNT(*) AS orders, MAX(o.currency) AS currency,
+              COALESCE(SUM(IF(${eligibleOrder}, o.total, 0)), 0) AS sales,
+              COALESCE(SUM(IF(${paidOrder}, ${receivedAmount}, 0)), 0) AS paid,
+              COUNT(IF(o.status IN ('cancelled', 'returned'), 1, NULL)) AS lost
+         FROM orders o
+        WHERE o.business_id = ? AND o.created_at >= ? AND o.created_at < ? AND o.is_demo = FALSE`,
+      range,
+    ),
+    db.execute(
+      `SELECT COUNT(*) AS total FROM contact_messages
+        WHERE business_id = ? AND created_at >= ? AND created_at < ?`,
+      range,
+    ),
+    db.execute(
+      `SELECT i.product_name AS name, SUM(i.quantity) AS quantity
+         FROM orders o JOIN order_items i ON i.business_id = o.business_id AND i.order_id = o.id
+        WHERE o.business_id = ? AND o.created_at >= ? AND o.created_at < ? AND ${eligibleOrder}
+        GROUP BY i.product_name ORDER BY quantity DESC, name LIMIT 3`,
+      range,
+    ),
+    db.execute(
+      `SELECT (SELECT COUNT(*) FROM orders
+                WHERE business_id = ? AND status = 'pending') AS to_confirm,
+              (SELECT COUNT(*) FROM order_payments
+                WHERE business_id = ? AND status = 'under_review') AS to_check,
+              (SELECT COUNT(*) FROM products WHERE business_id = ? AND status = 'active'
+                  AND stock_qty <= low_stock_at) AS low_stock`,
+      [store.id, store.id, store.id],
+    ),
+  ]);
+  return {
+    date: range[1],
+    currency: orders.currency ?? 'BDT',
+    orders: Number(orders.orders),
+    sales: orders.sales,
+    paid: orders.paid,
+    lost: Number(orders.lost),
+    messages: Number(messages.total),
+    best: best.map((p) => ({ name: p.name, quantity: Number(p.quantity) })),
+    toConfirm: Number(now.to_confirm),
+    toCheck: Number(now.to_check),
+    lowStock: Number(now.low_stock),
+    link: `${config.appOrigin}/app/${store.id}`,
+  };
+}
+
 async function buildOwner({ db, config }, row, store) {
   const to = await ownerAddress(db, store);
   if (!to) return skip('OWNER_NOT_CONFIRMED');
-  const send = (content) => ({ message: { to, fromName: store.brand.name, ...content } });
+  const send = (content) => ({ message: { to, fromName: store.senderName, ...content } });
   const [, value, id] = row.event_key.split(':');
+  if (value === 'daily')
+    return send(t.ownerDaily(store.brand, await dayFacts(db, config, store, id)));
   if (value === 'stock') {
     const [products] = await db.execute(
       `SELECT name, sku, stock_qty FROM products
@@ -292,7 +346,7 @@ async function buildContact({ db, config }, row, store) {
   return {
     message: {
       to,
-      fromName: store.brand.name,
+      fromName: store.senderName,
       // Answering the alert writes to the customer, never to an address of their choosing.
       replyTo: message.email,
       ...t.ownerEnquiry(store.brand, {
@@ -326,7 +380,39 @@ async function buildTest({ db }, row, store) {
     row.subject_id,
   ]);
   if (!user) return skip('ACCOUNT_CLOSED');
-  return { message: { to: user.email, fromName: store.brand.name, ...t.testEmail(store.brand) } };
+  return fromStore(store, user.email, t.testEmail(store.brand));
+}
+
+/** Both links are made now: a confirmation waiting in the queue holds no usable token. */
+async function buildNewsletter({ db, config }, row, store) {
+  if (!store.slug) return skip('BUSINESS_CLOSED');
+  const confirm = randomToken();
+  const unsubscribe = randomToken();
+  const [result] = await db.execute(
+    `UPDATE newsletter_subscribers
+        SET confirm_token_hash = ?, confirm_expires_at = CURRENT_TIMESTAMP(3) + INTERVAL 48 HOUR,
+            unsubscribe_token_hash = ?
+      WHERE id = ? AND business_id = ? AND status = 'pending'`,
+    [
+      hashToken(confirm).toString('hex'),
+      hashToken(unsubscribe).toString('hex'),
+      row.subject_id,
+      store.id,
+    ],
+  );
+  if (!result.affectedRows) return skip('ALREADY_CONFIRMED');
+  const [[{ email }]] = await db.execute('SELECT email FROM newsletter_subscribers WHERE id = ?', [
+    row.subject_id,
+  ]);
+  const page = `${config.appOrigin}/store/${store.slug}/newsletter`;
+  return fromStore(
+    store,
+    email,
+    t.newsletterConfirm(store.brand, {
+      link: `${page}#confirm=${confirm}`,
+      unsubscribe: `${page}#unsubscribe=${unsubscribe}`,
+    }),
+  );
 }
 
 const BUILDERS = {
@@ -341,6 +427,7 @@ const BUILDERS = {
   team: buildInvite,
   contact: buildContact,
   notify: buildNotifyAddress,
+  newsletter: buildNewsletter,
   test: buildTest,
 };
 

@@ -17,4 +17,4 @@ Use realistic synthetic demo data (`npm run demo:seed -w backend` or fresh local
 
 - **Implemented & Locally Tested**: All 17 phases (unit, MySQL 8 integration, lint, production build).
 - **Simulated Locally**: Courier live APIs (Simulation + Manual adapters), Email delivery (local `outbox` / `memory`), Meta webhooks & AI stubs in automated tests.
-- **Pending External Credentials for Live Production**: Resend API key + verified domain, Groq API key, Meta App Review (`pages_messaging`), live Pathao/Steadfast/RedX merchant accounts.
+- **Pending External Credentials for Live Production**: Gmail API credentials, Groq API key, Meta App Review (`pages_messaging`), live Pathao/Steadfast/RedX merchant accounts.

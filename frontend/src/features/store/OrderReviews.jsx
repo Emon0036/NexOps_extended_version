@@ -1,14 +1,11 @@
 import { useResource } from '../../shared/lib/useResource.js';
-import { getReviewItems, submitReview } from './contentApi.js';
 import { Done, Failure, TextField } from './PublicFields.jsx';
 import { useStore } from './StoreContext.js';
 import { usePublicForm } from './usePublicForm.js';
 
-function ReviewForm({ token, item }) {
-  const { slug } = useStore();
+function ReviewForm({ item, send }) {
   const form = usePublicForm({ rating: '', name: '', body: '' }, (values) =>
-    submitReview(slug, {
-      token,
+    send({
       itemId: item.itemId,
       rating: Number(values.rating),
       name: values.name,
@@ -61,15 +58,16 @@ function ReviewForm({ token, item }) {
   );
 }
 
-/** Shown on the tracking page of a delivered order: the link itself proves the purchase. */
-export function OrderReviews({ token }) {
+/**
+ * Shown with a delivered order, on its tracking page or in the customer's account. `load` and
+ * `send` carry the proof of purchase: the tracking link's token, or the signed-in session.
+ */
+export function OrderReviews({ id, load, send, className = 'n-panel' }) {
   const { slug } = useStore();
-  const { status, data } = useResource(`review-items:${slug}:${token}`, () =>
-    getReviewItems(slug, token),
-  );
+  const { status, data } = useResource(`review-items:${slug}:${id}`, load);
   if (status !== 'ready' || !data.items?.length) return null;
   return (
-    <section aria-labelledby="review-heading" className="n-panel">
+    <section aria-labelledby="review-heading" className={className}>
       <h2 id="review-heading" className="s-head n-h3">
         Review your items
       </h2>
@@ -85,7 +83,7 @@ export function OrderReviews({ token }) {
                 <summary className="flex min-h-11 cursor-pointer items-center break-words font-medium">
                   Review {item.name}
                 </summary>
-                <ReviewForm token={token} item={item} />
+                <ReviewForm item={item} send={send} />
               </details>
             )}
           </li>

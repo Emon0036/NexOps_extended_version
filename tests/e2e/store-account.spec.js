@@ -6,6 +6,7 @@ import {
   GUEST,
   createBusinessViaApi,
   guardConsole,
+  mailSubject,
   uniqueEmail,
   waitForApiBudget,
 } from './helpers.js';
@@ -48,8 +49,7 @@ async function mailTo(to, subject) {
           const raw = await readFile(join(MAIL_DIR, file), 'utf8');
           const [head, ...body] = raw.split('\r\n\r\n');
           if (!head.includes(`\r\nTo: ${to}\r\n`)) continue;
-          const encoded = /Subject: =\?UTF-8\?B\?([^?]+)\?=/.exec(head)?.[1] ?? '';
-          const decoded = Buffer.from(encoded, 'base64').toString('utf8');
+          const decoded = mailSubject(raw);
           if (!subject.test(decoded)) continue;
           const link = /https?:\/\/\S+token=[A-Za-z0-9_-]{43}/.exec(body.join('\n'))?.[0];
           found = { subject: decoded, link };

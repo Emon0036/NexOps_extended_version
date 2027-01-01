@@ -5,8 +5,9 @@
 - **Decision**: Continue on Node 24+ / Express 5 / MySQL 8 / React 19 / Vite 8 / Tailwind 4 modular monolith.
 - **Rationale**: Existing codebase has 36 clean migrations, 19 well-structured modules, and 600+ passing tests. No microservices, Redis, or separate Python services are justified.
 
-## D-02 · Preserve Resend as Transactional Email Provider
+## D-02 · Preserve Resend as Transactional Email Provider (superseded)
 
+- **Superseded on 2 January 2027**: the owner replaced Resend with the Gmail API, which needs no custom domain. The Resend code, settings and setup guide were removed. See `docs/email/GMAIL_SETUP.md`.
 - **Decision**: Keep the existing Resend integration (`backend/src/shared/mail/resend.js`) instead of replacing it with Brevo.
 - **Rationale**: `docs/payment-email/PROGRESS.md` records that the owner explicitly chose Resend over Brevo, and Claude Code already completed full Resend + outbox + memory transports with 38 mailer tests and full EN/BN templates.
 

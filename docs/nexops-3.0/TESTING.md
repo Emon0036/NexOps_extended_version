@@ -17,7 +17,7 @@
 
 ## Blocked / Requires Live External Credentials
 
-- Live Resend email delivery (`RESEND_API_KEY`, verified `MAIL_FROM`) — tested via `outbox`/`memory` transports.
+- Live Gmail email delivery (`GMAIL_*`, `MAIL_FROM`) — tested via `outbox`/`memory` transports.
 - Live Groq AI calls (`GROQ_API_KEY`, `AI_MODEL`) — deterministic & stubbed provider paths tested.
 - Live Pathao / Steadfast / RedX merchant API calls — tested via Simulation and Manual adapters.
 - Live Meta Messenger Advanced Access — tested via fixtures & local stubs.

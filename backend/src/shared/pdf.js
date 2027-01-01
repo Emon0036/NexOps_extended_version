@@ -51,7 +51,9 @@ function buildPdf({ width, height, commands }) {
 export function renderInvoicePdf(data, format = 'a4') {
   const isThermal = format === 'thermal';
   const width = isThermal ? 226 : 595; // 80mm vs A4 width in pt
-  const baseHeight = isThermal ? 380 + (data.items?.length ?? 0) * 28 : 842;
+  // A long order gets a taller page instead of losing its last lines and the total.
+  const lines = data.items?.length ?? 0;
+  const baseHeight = isThermal ? 380 + lines * 28 : 420 + lines * 16;
   const height = Math.max(baseHeight, isThermal ? 420 : 842);
   const margin = isThermal ? 14 : 44;
   const commands = [];
@@ -161,7 +163,7 @@ export function renderInvoicePdf(data, format = 'a4') {
   row('Balance Due:', data.outstandingBalance, true);
 
   y -= 12;
-  text('Thank you for your business — Powered by NexOps AI', margin, Math.max(y, 20), 7, false);
+  text('Thank you for your business - Powered by NexOps AI', margin, Math.max(y, 20), 7, false);
 
   return buildPdf({ width, height, commands });
 }

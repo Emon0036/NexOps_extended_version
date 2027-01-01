@@ -36,5 +36,6 @@
 - `0044`: Advanced Finance & Suppliers (`suppliers`, `purchase_orders`, `purchase_order_items`, `supplier_payments`, expense categories).
 - `0045`: Customer Retention (`loyalty_settings`, `loyalty_accounts`, `loyalty_transactions`, `abandoned_cart_reminders`).
 - `0046`: Advanced Security & SaaS Entitlements (`user_totp_factors`, `user_backup_codes`, `subscription_plans`, `business_entitlements`).
+- `0047`: Email Customization (`store_email_settings.sender_name`, `reply_to`, `texts`).
 
 _(Migrations will be created incrementally as each phase is implemented and verified against `nexops_test`.)_

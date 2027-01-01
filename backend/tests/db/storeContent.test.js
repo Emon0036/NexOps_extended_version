@@ -511,6 +511,7 @@ describe('newsletter', () => {
     const first = ok(await subscribe(), 202);
     expect(first).toEqual({ received: true, delivery: 'unverified' });
     expect(await rows()).toEqual(['pending']);
+    expect(mailer.messages[0].html).toContain('Confirm subscription');
     const stale = tokenFrom(mailer.messages[0], 'confirm');
     // A second request replaces the link and does not add a row.
     ok(await subscribe(), 202);

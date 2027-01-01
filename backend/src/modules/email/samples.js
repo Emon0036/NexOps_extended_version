@@ -10,12 +10,17 @@ export const PREVIEWS = Object.freeze({
   payment_rejected: 'Payment rejected',
   processing: 'Order packed',
   shipped: 'Order shipped',
+  ready: 'Ready to collect',
   delivered: 'Order delivered',
+  collected: 'Order collected',
   cancelled: 'Order cancelled',
+  returned: 'Return received',
   refund: 'Refund recorded',
   verify: 'Confirm email',
   reset: 'Password reset',
   enquiry: 'Message received',
+  newsletter: 'Newsletter confirmation',
+  owner_daily: 'Daily summary',
   owner_payment: 'Alert: payment to check',
   owner_stock: 'Alert: stock to refill',
 });
@@ -81,6 +86,23 @@ export function samplePreview(name, brand) {
   if (t.ORDER_TEMPLATES.includes(name)) return t.orderEmail(name, brand, sampleOrder());
   if (t.ACCOUNT_TEMPLATES.includes(name)) return t.accountEmail(name, brand, { link: LINK });
   if (name === 'enquiry') return t.enquiryAck(brand);
+  if (name === 'newsletter')
+    return t.newsletterConfirm(brand, { link: LINK, unsubscribe: 'https://example.com/leave' });
+  if (name === 'owner_daily')
+    return t.ownerDaily(brand, {
+      date: '2027-01-01T06:00:00Z',
+      currency: 'BDT',
+      orders: 7,
+      sales: '18450.00',
+      paid: '9200.00',
+      lost: 1,
+      messages: 2,
+      best: [{ name: 'Rose Oud Eau de Parfum', quantity: 4 }],
+      toConfirm: 3,
+      toCheck: 1,
+      lowStock: 2,
+      link: LINK,
+    });
   if (name === 'owner_payment') return t.ownerPayment(brand, sampleOrder({ payment: waiting }));
   if (name === 'owner_stock')
     return t.ownerStock(brand, {

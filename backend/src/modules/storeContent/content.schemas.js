@@ -36,13 +36,14 @@ export const questionBody = z.strictObject({
 });
 
 export const reviewItemsBody = z.strictObject({ token });
-export const reviewBody = z.strictObject({
-  token,
+/** A signed-in customer's review: their session and order number take the place of the token. */
+export const accountReviewBody = z.strictObject({
   itemId: idSchema,
   rating: z.number().int().min(1).max(5),
   name: noLinks(text(2, 60, 'your name')),
   body: noLinks(text(5, 2000, 'your review', lines)),
 });
+export const reviewBody = accountReviewBody.extend({ token });
 
 const optionalLine = (max) =>
   z

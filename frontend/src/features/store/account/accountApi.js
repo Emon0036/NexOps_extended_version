@@ -68,6 +68,14 @@ export const reorder = (slug, orderNumber) =>
     method: 'POST',
     body: {},
   });
+/** The items of a delivered order, and a review of one of them. */
+export const getAccountReviewItems = (slug, orderNumber, signal) =>
+  apiRequest(`${base(slug)}/orders/${encodeURIComponent(orderNumber)}/reviews`, { signal });
+export const sendAccountReview = (slug, orderNumber, review) =>
+  apiRequest(`${base(slug)}/orders/${encodeURIComponent(orderNumber)}/reviews`, {
+    method: 'POST',
+    body: review,
+  });
 export const updateNotifications = (slug, body) =>
   apiRequest(`${base(slug)}/notifications`, { method: 'PATCH', body });
 
