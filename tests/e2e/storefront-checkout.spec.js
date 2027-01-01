@@ -225,6 +225,7 @@ test('guest checks out with cash on delivery and the owner confirms the order', 
     ['How many repeat customers?', 'Previous orders', 'Orders'],
   ]) {
     await page.getByRole('link', { name: 'Ask AI' }).click();
+    await page.getByRole('button', { name: 'Business reports' }).click();
     await page.getByRole('button', { name: prompt, exact: true }).click();
     await page.getByRole('button', { name: 'Ask AI', exact: true }).click();
     await report.getByRole('link', { name: link }).click();
